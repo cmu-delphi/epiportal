@@ -2,6 +2,7 @@ from import_export.fields import Field
 from import_export.results import RowResult
 from import_export.widgets import ForeignKeyWidget, ManyToManyWidget
 
+from base.import_warnings import ImportWarning, rows_of, sheet_row
 from base.models import GeographicScope, Geography, Pathogen, SeverityPyramidRung
 from base.resources import CustomModelResource
 from base.sheet_values import (
@@ -192,7 +193,7 @@ class IndicatorResource(CustomModelResource):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.warnings: list[str] = []
+        self.warnings: list[ImportWarning] = []
 
     def before_import(self, dataset, **kwargs):
         super().before_import(dataset, **kwargs)
@@ -214,9 +215,13 @@ class IndicatorResource(CustomModelResource):
         row["source"] = source.id if source else None
         if row.get("indicator") and is_unrecognised_bool(row.get("show_in_epiportal")):
             self.warnings.append(
-                f"Unrecognised show_in_epiportal value "
-                f"{row.get('show_in_epiportal')!r} (hidden) for indicator: "
-                f"{row['indicator']} ({set_name})"
+                ImportWarning(
+                    "unrecognised_value",
+                    f"Unrecognised show_in_epiportal value "
+                    f"{row.get('show_in_epiportal')!r} (hidden) for indicator: "
+                    f"{row['indicator']} ({set_name})",
+                    rows_of(sheet_row(row)),
+                )
             )
         for column in BOOLEAN_COLUMNS:
             row[column] = parse_bool(row.get(column))
@@ -241,19 +246,27 @@ class IndicatorResource(CustomModelResource):
             return True
         if row.get("indicator_set") is None:
             self.warn_once(
-                f"Unknown or hidden indicator set {row.get('_set_name')!r} "
-                f"for indicator: {row['indicator']}"
+                ImportWarning(
+                    "unknown_set",
+                    f"Unknown or hidden indicator set {row.get('_set_name')!r} "
+                    f"for indicator: {row['indicator']}",
+                    rows_of(sheet_row(row)),
+                )
             )
             return True
         if row.get("_kind") == "delphi" and row.get("source") is None:
             self.warn_once(
-                f"Unknown source {row.get('_source_name')!r} for indicator: "
-                f"{row['indicator']} ({row.get('_set_name')})"
+                ImportWarning(
+                    "unknown_source",
+                    f"Unknown source {row.get('_source_name')!r} for indicator: "
+                    f"{row['indicator']} ({row.get('_set_name')})",
+                    rows_of(sheet_row(row)),
+                )
             )
             return True
         return False
 
-    def warn_once(self, warning: str) -> None:
+    def warn_once(self, warning: ImportWarning) -> None:
         # is_excluded runs more than once per row.
         if warning not in self.warnings:
             self.warnings.append(warning)
@@ -281,15 +294,16 @@ class IndicatorResource(CustomModelResource):
             errors = [str(error.error) for error in row_result.errors]
             if row_result.validation_error is not None:
                 errors.append(str(row_result.validation_error))
-            warning = (
-                f"Skipped indicator {row.get('indicator')!r} "
-                f"(row {kwargs.get('row_number')}): {'; '.join(errors)}"
+            warning = ImportWarning(
+                "row_error",
+                f"Skipped indicator {row.get('indicator')!r}: {'; '.join(errors)}",
+                rows_of(sheet_row(row)),
             )
             self.warnings.append(warning)
             # Show the row and its errors in the admin's import preview.
             row_result.diff = [
                 row.get(field.column_name, "") for field in self.get_import_fields()
-            ] + [warning]
+            ] + [warning.message]
             row_result.errors = []
             row_result.validation_error = None
             row_result.import_type = RowResult.IMPORT_TYPE_SKIP

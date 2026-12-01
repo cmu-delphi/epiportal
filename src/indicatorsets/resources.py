@@ -2,10 +2,12 @@ from import_export import resources
 from import_export.fields import Field
 from import_export.widgets import ForeignKeyWidget, ManyToManyWidget
 
+from base.import_warnings import ImportWarning, rows_of, sheet_row
 from base.models import GeographicScope, Geography, Pathogen, SeverityPyramidRung
 from base.resources import CustomModelResource
 from base.sheet_values import (
     drop_duplicate_rows,
+    duplicate_warning,
     geographic_scope_id,
     geography_ids,
     is_unrecognised_bool,
@@ -163,13 +165,13 @@ class IndicatorSetResource(CustomModelResource):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.warnings: list[str] = []
+        self.warnings: list[ImportWarning] = []
 
     def before_import(self, dataset, **kwargs):
         super().before_import(dataset, **kwargs)
         strip_column(dataset, "indicator_set")
         self.warnings = [
-            f"Duplicate indicator set rows differ: {d.key}"
+            duplicate_warning("indicator set", d)
             for d in drop_duplicate_rows(dataset, "indicator_set")
         ]
 
@@ -179,9 +181,13 @@ class IndicatorSetResource(CustomModelResource):
             row.get("show_in_epiportal")
         ):
             self.warnings.append(
-                f"Unrecognised show_in_epiportal value "
-                f"{row.get('show_in_epiportal')!r} (hidden) for indicator set: "
-                f"{row['indicator_set']}"
+                ImportWarning(
+                    "unrecognised_value",
+                    f"Unrecognised show_in_epiportal value "
+                    f"{row.get('show_in_epiportal')!r} (hidden) for indicator set: "
+                    f"{row['indicator_set']}",
+                    rows_of(sheet_row(row)),
+                )
             )
         for column in ("show_in_epiportal", "ongoing", "dua_required"):
             row[column] = parse_bool(row.get(column))
@@ -205,9 +211,11 @@ class IndicatorSetResource(CustomModelResource):
         if not row.get("indicator_set") or not row.get("show_in_epiportal"):
             return True
         if row.get("kind") not in KINDS:
-            warning = (
+            warning = ImportWarning(
+                "unknown_kind",
                 f"Unknown kind {row.get('kind')!r} for indicator set: "
-                f"{row['indicator_set']}"
+                f"{row['indicator_set']}",
+                rows_of(sheet_row(row)),
             )
             # Called more than once per row; set names are unique after dedupe.
             if warning not in self.warnings:

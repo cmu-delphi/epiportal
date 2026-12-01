@@ -20,7 +20,7 @@ from django.http import HttpResponse
 from django.shortcuts import redirect
 from import_export.results import RowResult
 
-from base.import_warnings import SHEET_ROW_COLUMN
+from base.import_warnings import SHEET_ROW_COLUMN, ImportWarning
 from alternative_interface.resources import ExpressViewIndicatorResource
 from datasources.resources import SourceSubdivisionResource
 from indicators.resources import IndicatorResource
@@ -30,8 +30,6 @@ logger = logging.getLogger(__name__)
 
 MAX_WARNINGS_SHOWN = 20
 MAX_DUPLICATE_NAMES_SHOWN = 5
-# Marks the warnings for duplicate rows, which drop no data: the first row wins.
-DUPLICATE_WARNING_MARKER = " rows differ: "
 
 # (settings key, resource class, first header cell when the tab has a preamble)
 TABS = (
@@ -49,7 +47,7 @@ class TabResult:
     updated: int = 0
     skipped: int = 0
     deleted: int = 0
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[ImportWarning] = field(default_factory=list)
 
 
 class MetadataImportError(Exception):
@@ -136,10 +134,16 @@ def run_metadata_import(
             logger.warning(
                 "Metadata import warnings for %s:\n%s",
                 r.tab,
-                "\n".join(r.warnings),
-                extra={"tab": r.tab, "warnings": r.warnings},
+                "\n".join(_log_line(w) for w in r.warnings),
+                extra={"tab": r.tab, "warnings": [w.to_dict(r.tab) for w in r.warnings]},
             )
     return results
+
+
+def _log_line(warning: ImportWarning) -> str:
+    if not warning.rows:
+        return warning.message
+    return f"[rows {', '.join(map(str, warning.rows))}] {warning.message}"
 
 
 def _describe_errors(tab: str, result) -> str:
@@ -173,10 +177,11 @@ def admin_warning_lines(results: list[TabResult]) -> list[str]:
     for r in results:
         duplicates = []
         for warning in r.warnings:
-            if DUPLICATE_WARNING_MARKER in warning:
-                duplicates.append(warning.split(DUPLICATE_WARNING_MARKER, 1)[1])
+            if warning.type == "duplicate_differs":
+                key = warning.message.split(" rows differ: ", 1)[1]
+                duplicates.append(key.split(" (kept row", 1)[0])
             else:
-                dropped.append(f"{r.tab}: {warning}")
+                dropped.append(f"{r.tab}: {warning.message}")
         if duplicates:
             names = ", ".join(duplicates[:MAX_DUPLICATE_NAMES_SHOWN])
             if len(duplicates) > MAX_DUPLICATE_NAMES_SHOWN:

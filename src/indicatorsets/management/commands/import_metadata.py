@@ -27,4 +27,4 @@ class Command(BaseCommand):
             self.stdout.write(line)
         for result in results:
             for warning in result.warnings:
-                self.stdout.write(self.style.WARNING(f"{result.tab}: {warning}"))
+                self.stdout.write(self.style.WARNING(f"{result.tab}: {warning.message}"))

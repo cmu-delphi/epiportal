@@ -5,7 +5,7 @@ import tablib
 from django.db.models import Max
 from epiweeks import Week, Year
 
-from base.import_warnings import SHEET_ROW_COLUMN, rows_of, sheet_row
+from base.import_warnings import ImportWarning, SHEET_ROW_COLUMN, rows_of, sheet_row
 from base.models import GeographicScope, Geography, Pathogen, SeverityPyramidRung
 from base.resources import get_geographic_mapping_by_name
 
@@ -98,6 +98,19 @@ def drop_duplicate_rows(dataset: tablib.Dataset, key_column: str) -> list[Duplic
         DuplicateRows(key, number(first_rows[key]), tuple(rows))
         for key, rows in differing.items()
     ]
+
+
+def duplicate_warning(label: str, duplicate: DuplicateRows) -> ImportWarning:
+    """The warning for a key whose later rows differ from the kept first row."""
+    message = f"Duplicate {label} rows differ: {duplicate.key}"
+    if duplicate.kept_row is not None:
+        ignored = ", ".join(map(str, duplicate.ignored_rows))
+        message += f" (kept row {duplicate.kept_row}; ignored rows {ignored})"
+    return ImportWarning(
+        "duplicate_differs",
+        message,
+        rows_of(duplicate.kept_row, *duplicate.ignored_rows),
+    )
 
 
 def pathogen_ids(value: str, used_in: str) -> str:

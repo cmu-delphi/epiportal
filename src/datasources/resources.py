@@ -1,7 +1,8 @@
 from import_export.fields import Field
 
 from base.resources import CustomModelResource
-from base.sheet_values import drop_duplicate_rows, strip_column
+from base.import_warnings import ImportWarning
+from base.sheet_values import drop_duplicate_rows, duplicate_warning, strip_column
 from datasources.models import SourceSubdivision
 
 
@@ -62,13 +63,13 @@ class SourceSubdivisionResource(CustomModelResource):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.warnings: list[str] = []
+        self.warnings: list[ImportWarning] = []
 
     def before_import(self, dataset, **kwargs):
         super().before_import(dataset, **kwargs)
         strip_column(dataset, "source")
         self.warnings = [
-            f"Duplicate source rows differ: {d.key}"
+            duplicate_warning("source", d)
             for d in drop_duplicate_rows(dataset, "source")
         ]
 

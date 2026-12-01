@@ -10,6 +10,7 @@ from tablib import Dataset
 
 from alternative_interface.models import ExpressViewIndicator
 from alternative_interface.resources import ExpressViewIndicatorResource
+from base.import_warnings import ImportWarning
 from datasources.admin import SourceSubdivisionAdmin
 from datasources.models import SourceSubdivision
 from datasources.tests import sources_dataset
@@ -184,10 +185,12 @@ class MetadataImportTests(TestCase):
 
         self.assertEqual(ExpressViewIndicator.objects.count(), 1)
         self.assertEqual(results[-1].new, 1)
+        [w] = results[-1].warnings
         self.assertEqual(
-            results[-1].warnings,
-            ["Skipped dashboard row 'COVID-19': indicator chng/missing not found"],
+            w.message,
+            "Skipped dashboard row 'COVID-19': indicator chng/missing not found",
         )
+        self.assertEqual((w.type, w.rows), ("unknown_indicator", (4,)))
 
     def test_dashboard_placeholder_rows_are_dropped_quietly(self):
         results = run_metadata_import(
@@ -293,7 +296,9 @@ class MetadataImportTests(TestCase):
 
         self.assertFalse(ExpressViewIndicator.objects.exists())
         self.assertEqual(len(results[-1].warnings), 1)
-        self.assertIn("bad order", results[-1].warnings[0])
+        warning = results[-1].warnings[0]
+        self.assertIn("bad order", warning.message)
+        self.assertEqual((warning.type, warning.rows), ("row_error", (3,)))
 
     def test_warnings_are_logged_in_full(self):
         sets = sets_dataset(
@@ -317,6 +322,12 @@ class MetadataImportTests(TestCase):
         extra = mock_logger.warning.call_args.kwargs["extra"]
         self.assertEqual(extra["tab"], "indicator_sets")
         self.assertEqual(len(extra["warnings"]), 25)
+        self.assertEqual(extra["warnings"][0]["type"], "duplicate_differs")
+        self.assertEqual(extra["warnings"][0]["tab"], "indicator_sets")
+        self.assertEqual(len(extra["warnings"][0]["rows"]), 2)
+        logged = mock_logger.warning.call_args.args[2]
+        self.assertEqual(len(logged.splitlines()), 25)
+        self.assertTrue(logged.startswith("[rows "))
 
 
 class ImportMetadataFromAdminTests(TestCase):
@@ -329,7 +340,7 @@ class ImportMetadataFromAdminTests(TestCase):
     def test_admin_view_reports_counts_and_warnings(self):
         results = [
             TabResult("sources", new=1),
-            TabResult("indicator_sets", updated=2, warnings=["set warning"]),
+            TabResult("indicator_sets", updated=2, warnings=[ImportWarning("unknown_kind", "set warning")]),
         ]
         request = self.post()
         model_admin = SourceSubdivisionAdmin(SourceSubdivision, admin.site)

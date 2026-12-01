@@ -231,8 +231,8 @@ class IndicatorResourceTests(TestCase):
         self.assertFalse(result.has_errors())
         self.assertFalse(Indicator.objects.exists())
         self.assertEqual(len(resource.warnings), 1)
-        self.assertIn("Nevada typo", resource.warnings[0])
-        self.assertIn("Unknown or hidden indicator set", resource.warnings[0])
+        self.assertIn("Nevada typo", resource.warnings[0].message)
+        self.assertIn("Unknown or hidden indicator set", resource.warnings[0].message)
 
     def test_unknown_delphi_source_is_skipped_with_warning(self):
         resource, result = run_import(
@@ -244,7 +244,7 @@ class IndicatorResourceTests(TestCase):
         self.assertFalse(result.has_errors())
         self.assertFalse(Indicator.objects.exists())
         self.assertEqual(len(resource.warnings), 1)
-        self.assertIn("nope", resource.warnings[0])
+        self.assertIn("nope", resource.warnings[0].message)
         self.assertFalse(SourceSubdivision.objects.filter(name="nope").exists())
 
     def test_hidden_indicator_is_deleted(self):
@@ -336,7 +336,64 @@ class IndicatorResourceTests(TestCase):
         self.assertFalse(result.has_errors())
         self.assertEqual(result.totals["skip"], 1)
         self.assertEqual(len(resource.warnings), 1)
-        self.assertIn("boom", resource.warnings[0])
+        self.assertIn("boom", resource.warnings[0].message)
+
+    def test_unknown_set_warning_has_type_and_row(self):
+        dataset = indicators_dataset(
+            {"source": "chng", "indicator": "ok", "indicator_set": "Delphi set"},
+            {"source": "chng", "indicator": "sig", "indicator_set": "Nevada typo"},
+        )
+        dataset.append_col([4, 5], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unknown_set", (5,)))
+
+    def test_unknown_source_warning_has_type_and_row(self):
+        dataset = indicators_dataset(
+            {"source": "nope", "indicator": "sig", "indicator_set": "Delphi set"}
+        )
+        dataset.append_col([6], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unknown_source", (6,)))
+
+    def test_unrecognised_value_warning_has_type_and_row(self):
+        dataset = indicators_dataset(
+            {
+                "indicator": "sig",
+                "indicator_set": "State set",
+                "show_in_epiportal": "Yes",
+            }
+        )
+        dataset.append_col([8], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unrecognised_value", (8,)))
+
+    def test_row_error_warning_names_sheet_row(self):
+        dataset = indicators_dataset({"indicator": "sig", "indicator_set": "State set"})
+        dataset.append_col([7], header="_sheet_row")
+        with patch.object(
+            IndicatorResource, "import_instance", side_effect=ValueError("boom")
+        ):
+            resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("row_error", (7,)))
+        self.assertNotIn("(row ", w.message)
+
+    def test_warnings_without_sheet_row_column_have_no_rows(self):
+        resource, _ = run_import(
+            indicators_dataset(
+                {"source": "chng", "indicator": "sig", "indicator_set": "Nevada typo"}
+            )
+        )
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unknown_set", ()))
 
     def test_warnings_default_to_empty_list(self):
         self.assertEqual(IndicatorResource().warnings, [])
@@ -367,8 +424,8 @@ class IndicatorResourceTests(TestCase):
 
         self.assertFalse(Indicator.objects.exists())
         self.assertEqual(len(resource.warnings), 1)
-        self.assertIn("'Yes'", resource.warnings[0])
-        self.assertIn("sig", resource.warnings[0])
+        self.assertIn("'Yes'", resource.warnings[0].message)
+        self.assertIn("sig", resource.warnings[0].message)
 
     def test_resource_columns_exist_in_sheet_header(self):
         resource = IndicatorResource()
