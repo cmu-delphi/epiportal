@@ -7,6 +7,7 @@ one transaction: a failure anywhere leaves the database exactly as it was.
 
 import csv
 import logging
+import traceback
 from dataclasses import dataclass, field
 from io import StringIO
 from typing import Callable
@@ -15,15 +16,17 @@ import requests
 import tablib
 from django.conf import settings
 from django.contrib import messages
+from django.utils import timezone
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect
 from import_export.results import RowResult
 
-from base.import_warnings import SHEET_ROW_COLUMN, ImportWarning
+from base.import_warnings import SHEET_ROW_COLUMN, ImportWarning, rows_of, sheet_row
 from alternative_interface.resources import ExpressViewIndicatorResource
 from datasources.resources import SourceSubdivisionResource
 from indicators.resources import IndicatorResource
+from indicatorsets.models import MetadataImportRun
 from indicatorsets.resources import IndicatorSetResource
 
 logger = logging.getLogger(__name__)
@@ -51,7 +54,16 @@ class TabResult:
 
 
 class MetadataImportError(Exception):
-    pass
+    def __init__(
+        self,
+        message: str,
+        *,
+        results: list[TabResult] = (),
+        failures: list[tuple[str, ImportWarning]] = (),
+    ):
+        super().__init__(message)
+        self.results = list(results)
+        self.failures = list(failures)
 
 
 def fetch_csv(url: str) -> str:
@@ -118,7 +130,15 @@ def run_metadata_import(
                 collect_failed_rows=True,
             )
             if result.has_errors() or result.has_validation_errors():
-                raise MetadataImportError(_describe_errors(tab, result))
+                message, failures = _failures(tab, result, datasets[tab])
+                raise MetadataImportError(
+                    message,
+                    results=[
+                        *results,
+                        TabResult(tab=tab, warnings=list(resource.warnings)),
+                    ],
+                    failures=failures,
+                )
             results.append(
                 TabResult(
                     tab=tab,
@@ -146,16 +166,82 @@ def _log_line(warning: ImportWarning) -> str:
     return f"[rows {', '.join(map(str, warning.rows))}] {warning.message}"
 
 
-def _describe_errors(tab: str, result) -> str:
+def _failures(
+    tab: str, result, dataset: tablib.Dataset
+) -> tuple[str, list[tuple[str, ImportWarning]]]:
+    """The failure message and one row_failed entry per failing row.
+
+    invalid_rows are numbered by position in the imported (deduplicated)
+    dataset, whose rows carry the real sheet row.
+    """
     lines = [f"Import of {tab} failed; nothing was changed."]
-    for error in result.base_errors[:5]:
-        lines.append(repr(error.error))
-    for line, errors in result.row_errors()[:5]:
+    lines.extend(repr(error.error) for error in result.base_errors)
+    failures = []
+    for _index, errors in result.row_errors():
         for error in errors:
-            lines.append(f"Line number: {line} - {error.error!r}")
-    for invalid_row in result.invalid_rows[:5]:
-        lines.append(f"Line number: {invalid_row.number} - {invalid_row.error!r}")
-    return "\n".join(lines)
+            failures.append(
+                (
+                    tab,
+                    ImportWarning(
+                        "row_failed", repr(error.error), rows_of(sheet_row(error.row))
+                    ),
+                )
+            )
+    for invalid_row in result.invalid_rows:
+        position = invalid_row.number - 1
+        number = None
+        if 0 <= position < len(dataset):
+            number = sheet_row(dict(zip(dataset.headers, dataset[position])))
+        failures.append(
+            (
+                tab,
+                ImportWarning(
+                    "row_failed", repr(invalid_row.error), rows_of(number)
+                ),
+            )
+        )
+    return "\n".join(lines), failures
+
+
+def record_metadata_import(
+    *, source: str, user=None, fetch: Callable[[str], str] | None = None
+) -> MetadataImportRun:
+    """Run the import and save the outcome, outside the import's transaction."""
+    run = MetadataImportRun.objects.create(source=source, triggered_by=user)
+    try:
+        results = run_metadata_import(fetch or fetch_csv)
+    except MetadataImportError as e:
+        run.status = MetadataImportRun.Status.FAILED
+        run.error = str(e)
+        run.warnings = [w.to_dict(tab) for tab, w in e.failures] + _warning_dicts(
+            e.results
+        )
+    except Exception as e:
+        run.status = MetadataImportRun.Status.FAILED
+        run.error = "".join(traceback.format_exception_only(e)).strip()
+        run.finished_at = timezone.now()
+        run.save()
+        raise
+    else:
+        run.status = MetadataImportRun.Status.SUCCEEDED
+        run.tabs = [
+            {
+                "tab": r.tab,
+                "new": r.new,
+                "updated": r.updated,
+                "skipped": r.skipped,
+                "deleted": r.deleted,
+            }
+            for r in results
+        ]
+        run.warnings = _warning_dicts(results)
+    run.finished_at = timezone.now()
+    run.save()
+    return run
+
+
+def _warning_dicts(results: list[TabResult]) -> list[dict]:
+    return [w.to_dict(r.tab) for r in results for w in r.warnings]
 
 
 def format_results(results: list[TabResult]) -> list[str]:

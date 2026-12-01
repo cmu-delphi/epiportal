@@ -22,12 +22,13 @@ from indicatorsets.metadata_import import (
     TabResult,
     import_metadata_from_admin,
     load_dataset,
+    record_metadata_import,
     run_metadata_import,
 )
 from indicatorsets.metadata_import import (
     run_metadata_import as real_run_metadata_import,
 )
-from indicatorsets.models import IndicatorSet
+from indicatorsets.models import IndicatorSet, MetadataImportRun
 from indicatorsets.test_resources import sets_dataset
 
 URLS = settings.SPREADSHEET_URLS
@@ -276,13 +277,15 @@ class MetadataImportTests(TestCase):
         invalid.has_validation_errors.return_value = True
         invalid.base_errors = []
         invalid.row_errors.return_value = []
-        invalid.invalid_rows = [MagicMock(number=3, error=ValidationError("bad"))]
+        invalid.invalid_rows = [MagicMock(number=1, error=ValidationError("bad"))]
 
         with patch.object(IndicatorResource, "import_data", return_value=invalid):
             with self.assertRaises(MetadataImportError) as caught:
                 run_metadata_import(fake_fetch(sheet_csvs()))
 
-        self.assertIn("Line number: 3", str(caught.exception))
+        [(tab, failure)] = caught.exception.failures
+        self.assertEqual((tab, failure.type, failure.rows), ("indicators", "row_failed", (2,)))
+        self.assertIn("bad", failure.message)
         self.assertEqual(list(SourceSubdivision.objects.all()), [existing])
         self.assertFalse(IndicatorSet.objects.exists())
 
@@ -418,3 +421,108 @@ class ImportMetadataFromAdminTests(TestCase):
         stored = list(request._messages)
         self.assertEqual(stored[0].level, messages.ERROR)
         self.assertIn("boom", stored[0].message)
+
+
+TOO_LONG = "x" * 300
+
+
+class RecordMetadataImportTests(TestCase):
+    def test_record_saves_successful_run(self):
+        run = record_metadata_import(source="command", fetch=fake_fetch(sheet_csvs()))
+
+        self.assertEqual(run.status, "succeeded")
+        self.assertEqual(
+            [t["tab"] for t in run.tabs],
+            ["sources", "indicator_sets", "indicators", "express_view_indicators"],
+        )
+        self.assertIsNotNone(run.finished_at)
+        self.assertEqual(MetadataImportRun.objects.get(), run)
+
+    def test_record_saves_warnings_with_rows(self):
+        indicators = indicators_dataset(
+            {"source": "chng", "indicator": "smoothed_cli", "indicator_set": "Delphi set"},
+            {"source": "chng", "indicator": "typo_sig", "indicator_set": "Delphy set"},
+        )
+
+        run = record_metadata_import(
+            source="command",
+            fetch=fake_fetch(sheet_csvs(indicators=indicators.export("csv"))),
+        )
+
+        [w] = [w for w in run.warnings if w["type"] == "unknown_set"]
+        self.assertEqual((w["tab"], w["rows"]), ("indicators", [3]))
+
+    def test_record_saves_failed_run_with_every_failing_row(self):
+        sets = sets_dataset(
+            *({"indicator_set": f"Set {i}", "short_name": TOO_LONG} for i in range(7))
+        )
+
+        run = record_metadata_import(
+            source="command", fetch=fake_fetch(sheet_csvs(indicator_sets=sets.export("csv")))
+        )
+
+        self.assertEqual(run.status, "failed")
+        self.assertIn("indicator_sets", run.error)
+        failed = [w for w in run.warnings if w["type"] == "row_failed"]
+        self.assertEqual(len(failed), 7)
+        self.assertEqual([w["rows"] for w in failed], [[n] for n in range(2, 9)])
+        self.assertFalse(IndicatorSet.objects.exists())
+
+    def test_row_failure_after_duplicates_names_sheet_row(self):
+        sources = sources_dataset(
+            {"source": "ght", "db_source": "ght"},
+            {"source": "ght", "db_source": "ght"},
+            {"source": "bad", "license": TOO_LONG},
+        )
+
+        run = record_metadata_import(
+            source="command", fetch=fake_fetch(sheet_csvs(sources=sources.export("csv")))
+        )
+
+        [f] = [w for w in run.warnings if w["type"] == "row_failed"]
+        self.assertEqual((f["tab"], f["rows"]), ("sources", [4]))
+
+    def test_failed_run_keeps_earlier_tabs_warnings(self):
+        sets = sets_dataset(
+            {"indicator_set": "Delphi set", "pathogen": "RSV"},
+            {"indicator_set": "Delphi set", "pathogen": "Flu"},
+        )
+        indicators = indicators_dataset(
+            {"source": "chng", "indicator": "smoothed_cli", "indicator_set": "Delphi set"}
+        )
+        del indicators["show_in_epiportal"]
+
+        run = record_metadata_import(
+            source="command",
+            fetch=fake_fetch(
+                sheet_csvs(
+                    indicator_sets=sets.export("csv"), indicators=indicators.export("csv")
+                )
+            ),
+        )
+
+        self.assertEqual(run.status, "failed")
+        types = {(w["tab"], w["type"]) for w in run.warnings}
+        self.assertIn(("indicator_sets", "duplicate_differs"), types)
+
+    def test_download_failure_is_saved(self):
+        run = record_metadata_import(
+            source="command",
+            fetch=fake_fetch(sheet_csvs(indicators=requests.ConnectionError("down"))),
+        )
+
+        self.assertEqual((run.status, run.warnings), ("failed", []))
+        self.assertIn("Could not download indicators", run.error)
+
+    def test_unexpected_error_marks_run_failed_and_raises(self):
+        with patch(
+            "indicatorsets.metadata_import.run_metadata_import",
+            side_effect=RuntimeError("bug"),
+        ):
+            with self.assertRaises(RuntimeError):
+                record_metadata_import(source="admin")
+
+        run = MetadataImportRun.objects.get()
+        self.assertEqual(run.status, "failed")
+        self.assertIn("RuntimeError: bug", run.error)
+        self.assertIsNotNone(run.finished_at)
