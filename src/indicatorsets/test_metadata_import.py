@@ -1,3 +1,4 @@
+from io import StringIO
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -6,6 +7,8 @@ from django.contrib import admin, messages
 from django.contrib.auth.models import User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ValidationError
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from tablib import Dataset
@@ -591,3 +594,42 @@ class RecordMetadataImportTests(TestCase):
         self.assertEqual(run.status, "failed")
         self.assertIn("RuntimeError: bug", run.error)
         self.assertIsNotNone(run.finished_at)
+
+
+class ImportMetadataCommandTests(TestCase):
+    def test_command_saves_run_and_prints_rows(self):
+        indicators = indicators_dataset(
+            {"source": "chng", "indicator": "smoothed_cli", "indicator_set": "Delphi set"},
+            {"source": "chng", "indicator": "typo_sig", "indicator_set": "Delphy set"},
+        )
+        out = StringIO()
+
+        with patch(
+            "indicatorsets.metadata_import.fetch_csv",
+            fake_fetch(sheet_csvs(indicators=indicators.export("csv"))),
+        ):
+            call_command("import_metadata", stdout=out)
+
+        run = MetadataImportRun.objects.get()
+        self.assertEqual(run.source, "command")
+        self.assertIn("indicators: [row 3] Unknown or hidden indicator set", out.getvalue())
+        self.assertIn("indicators: 1 new, 0 updated, 1 skipped", out.getvalue())
+        self.assertIn(f"Saved as metadata import #{run.pk}", out.getvalue())
+
+    def test_command_failure_exits_non_zero_and_saves_run(self):
+        indicators = indicators_dataset(
+            {"source": "chng", "indicator": "smoothed_cli", "indicator_set": "Delphi set"}
+        )
+        del indicators["show_in_epiportal"]
+
+        with patch(
+            "indicatorsets.metadata_import.fetch_csv",
+            fake_fetch(sheet_csvs(indicators=indicators.export("csv"))),
+        ):
+            with self.assertRaises(CommandError) as ctx:
+                call_command("import_metadata", stdout=StringIO())
+
+        run = MetadataImportRun.objects.get()
+        self.assertEqual(run.status, "failed")
+        self.assertIn(f"Saved as metadata import #{run.pk}", str(ctx.exception))
+        self.assertIn(run.error, str(ctx.exception))

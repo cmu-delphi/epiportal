@@ -249,12 +249,23 @@ def _warning_dicts(results: list[TabResult]) -> list[dict]:
     return [w.to_dict(r.tab) for r in results for w in r.warnings]
 
 
-def format_results(results: list[TabResult]) -> list[str]:
-    return [
-        f"{r.tab}: {r.new} new, {r.updated} updated, {r.skipped} skipped, "
-        f"{r.deleted} deleted"
-        for r in results
+def format_run(run: MetadataImportRun) -> list[str]:
+    lines = [
+        f"{t['tab']}: {t['new']} new, {t['updated']} updated, "
+        f"{t['skipped']} skipped, {t['deleted']} deleted"
+        for t in run.tabs
     ]
+    lines += format_warning_lines(run)
+    lines.append(f"Saved as metadata import #{run.pk}")
+    return lines
+
+
+def format_warning_lines(run: MetadataImportRun) -> list[str]:
+    lines = []
+    for w in run.warnings:
+        rows = f"[row {', '.join(str(n) for n in w['rows'])}] " if w["rows"] else ""
+        lines.append(f"{w['tab']}: {rows}{w['message']}")
+    return lines
 
 
 @dataclass
