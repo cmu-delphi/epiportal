@@ -3,9 +3,11 @@ from unittest.mock import MagicMock, patch
 import requests
 from django.conf import settings
 from django.contrib import admin, messages
+from django.contrib.auth.models import User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import ValidationError
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
 from tablib import Dataset
 
 from alternative_interface.models import ExpressViewIndicator
@@ -24,6 +26,7 @@ from indicatorsets.metadata_import import (
     load_dataset,
     record_metadata_import,
     run_metadata_import,
+    run_sections,
 )
 from indicatorsets.metadata_import import (
     run_metadata_import as real_run_metadata_import,
@@ -338,77 +341,32 @@ class ImportMetadataFromAdminTests(TestCase):
         request = RequestFactory().post("/admin/")
         request.session = {}
         request._messages = FallbackStorage(request)
+        request.user = User.objects.create_user("admin-user")
         return request
 
-    def test_admin_view_reports_counts_and_warnings(self):
-        results = [
-            TabResult("sources", new=1),
-            TabResult("indicator_sets", updated=2, warnings=[ImportWarning("unknown_kind", "set warning")]),
-        ]
-        request = self.post()
-        model_admin = SourceSubdivisionAdmin(SourceSubdivision, admin.site)
-
-        with patch(
-            "indicatorsets.metadata_import.run_metadata_import", return_value=results
-        ):
-            response = import_metadata_from_admin(model_admin, request)
-
-        self.assertEqual(response.status_code, 302)
-        stored = [(m.level, m.message) for m in request._messages]
-        self.assertEqual(
-            stored,
-            [
-                (messages.INFO, "sources: 1 new, 0 updated, 0 skipped, 0 deleted"),
-                (
-                    messages.INFO,
-                    "indicator_sets: 0 new, 2 updated, 0 skipped, 0 deleted",
-                ),
-                (messages.WARNING, "indicator_sets: set warning"),
-            ],
-        )
-
-    def test_admin_view_shows_dropped_data_before_duplicates(self):
-        sets = sets_dataset(
-            {"indicator_set": "Delphi set"},
-            *(
-                row
-                for i in range(25)
-                for row in (
-                    {"indicator_set": f"Set {i}", "pathogen": "RSV"},
-                    {"indicator_set": f"Set {i}", "pathogen": "Flu"},
-                )
-            ),
-        )
-        indicators = indicators_dataset(
-            {"source": "chng", "indicator": "smoothed_cli", "indicator_set": "Delphi set"},
-            {"source": "chng", "indicator": "typo_sig", "indicator_set": "Delphy set"},
-        )
-        fetch = fake_fetch(
-            sheet_csvs(
-                indicator_sets=sets.export("csv"), indicators=indicators.export("csv")
-            )
-        )
+    def test_admin_button_redirects_to_saved_run(self):
         request = self.post()
         model_admin = SourceSubdivisionAdmin(SourceSubdivision, admin.site)
 
         with patch(
             "indicatorsets.metadata_import.run_metadata_import",
-            side_effect=lambda: real_run_metadata_import(fetch),
+            return_value=[TabResult("sources", new=1)],
         ):
-            import_metadata_from_admin(model_admin, request)
+            response = import_metadata_from_admin(model_admin, request)
 
-        stored = list(request._messages)
+        run = MetadataImportRun.objects.get()
         self.assertEqual(
-            [m.level for m in stored], [messages.INFO] * 4 + [messages.WARNING] * 2
+            response.url,
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk]),
         )
-        warnings = [m.message for m in stored if m.level == messages.WARNING]
-        self.assertIn("Delphy set", warnings[0])
-        self.assertIn("typo_sig", warnings[0])
-        self.assertIn("indicator_sets: 25 duplicate rows", warnings[1])
-        self.assertIn("Set 0, Set 1, Set 2, Set 3, Set 4, ...", warnings[1])
-        self.assertNotIn("Set 5", warnings[1])
+        self.assertEqual(run.triggered_by, request.user)
+        self.assertEqual(run.source, "admin")
+        self.assertEqual(
+            [(m.level, m.message) for m in request._messages],
+            [(messages.INFO, "Import succeeded with 0 warnings.")],
+        )
 
-    def test_admin_view_reports_failure_as_error(self):
+    def test_admin_button_failure_redirects_to_failed_run(self):
         request = self.post()
         model_admin = SourceSubdivisionAdmin(SourceSubdivision, admin.site)
 
@@ -416,11 +374,118 @@ class ImportMetadataFromAdminTests(TestCase):
             "indicatorsets.metadata_import.run_metadata_import",
             side_effect=MetadataImportError("boom"),
         ):
-            import_metadata_from_admin(model_admin, request)
+            response = import_metadata_from_admin(model_admin, request)
 
+        run = MetadataImportRun.objects.get()
+        self.assertEqual(run.status, "failed")
+        self.assertEqual(
+            response.url,
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk]),
+        )
         stored = list(request._messages)
         self.assertEqual(stored[0].level, messages.ERROR)
-        self.assertIn("boom", stored[0].message)
+        self.assertEqual(stored[0].message, "Import failed; nothing was changed.")
+
+
+class RunSectionsTests(TestCase):
+    def test_run_sections_order_and_links(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            warnings=[
+                {"tab": "indicators", "type": "duplicate_differs", "message": "d", "rows": []},
+                {"tab": "indicators", "type": "unknown_set", "message": "u", "rows": [812]},
+                {"tab": "sources", "type": "duplicate_differs", "message": "s", "rows": [2, 3]},
+            ],
+        )
+
+        sections = run_sections(run)
+
+        self.assertEqual([s.tab for s in sections], ["sources", "indicators"])
+        self.assertEqual([s.count for s in sections], [1, 2])
+        self.assertEqual(
+            [g.type for g in sections[1].groups], ["unknown_set", "duplicate_differs"]
+        )
+        link = sections[1].groups[0].entries[0].rows[0]
+        self.assertEqual(link.row, 812)
+        self.assertTrue(link.url.endswith("#gid=968826094&range=A812"))
+
+    def test_run_sections_without_usable_sheet_url_gives_unlinked_rows(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            warnings=[
+                {"tab": "sources", "type": "unknown_set", "message": "a", "rows": [4]},
+                {"tab": "indicators", "type": "unknown_set", "message": "b", "rows": [5]},
+            ],
+        )
+        urls = {"indicators": "not a sheet url"}
+
+        with override_settings(SPREADSHEET_URLS=urls):
+            sections = run_sections(run)
+
+        links = [s.groups[0].entries[0].rows[0] for s in sections]
+        self.assertEqual([(l.row, l.url) for l in links], [(4, None), (5, None)])
+
+
+class MetadataImportRunAdminTests(TestCase):
+    def setUp(self):
+        self.client.force_login(
+            User.objects.create_superuser("root", "root@example.com", "pw")
+        )
+
+    def test_run_page_shows_every_warning(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            warnings=[
+                {"tab": "indicators", "type": "unknown_set", "message": f"set {i}", "rows": [i + 2]}
+                for i in range(60)
+            ],
+        )
+
+        response = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        )
+
+        self.assertContains(response, "range=A", count=60)
+        self.assertContains(response, "Unknown or hidden indicator set (60)")
+
+    def test_run_page_escapes_messages(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            warnings=[
+                {"tab": "sources", "type": "unknown_set", "message": "<b>x</b>", "rows": []}
+            ],
+        )
+
+        response = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        )
+
+        self.assertContains(response, "&lt;b&gt;x&lt;/b&gt;")
+        self.assertNotContains(response, "<b>x</b>")
+
+    def test_failed_run_page_shows_error_and_rollback_note(self):
+        run = MetadataImportRun.objects.create(
+            source="admin", status="failed", error="boom happened"
+        )
+
+        response = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        )
+
+        self.assertContains(response, "boom happened")
+        self.assertContains(response, "This import was rolled back")
+
+    def test_run_cannot_be_added_or_edited(self):
+        # The project's custom 403 handler renders with status 200, so check
+        # the permissions the admin enforces rather than the response code.
+        request = RequestFactory().get("/admin/")
+        request.user = User.objects.get(username="root")
+        model_admin = admin.site._registry[MetadataImportRun]
+        run = MetadataImportRun.objects.create(source="command")
+
+        self.assertFalse(model_admin.has_add_permission(request))
+        self.assertFalse(model_admin.has_change_permission(request, run))
+        self.assertTrue(model_admin.has_delete_permission(request, run))
 
 
 TOO_LONG = "x" * 300

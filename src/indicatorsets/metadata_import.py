@@ -20,9 +20,17 @@ from django.utils import timezone
 from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.urls import reverse
 from import_export.results import RowResult
 
-from base.import_warnings import SHEET_ROW_COLUMN, ImportWarning, rows_of, sheet_row
+from base.import_warnings import (
+    SHEET_ROW_COLUMN,
+    WARNING_TYPES,
+    ImportWarning,
+    rows_of,
+    sheet_row,
+    sheet_row_url,
+)
 from alternative_interface.resources import ExpressViewIndicatorResource
 from datasources.resources import SourceSubdivisionResource
 from indicators.resources import IndicatorResource
@@ -30,9 +38,6 @@ from indicatorsets.models import MetadataImportRun
 from indicatorsets.resources import IndicatorSetResource
 
 logger = logging.getLogger(__name__)
-
-MAX_WARNINGS_SHOWN = 20
-MAX_DUPLICATE_NAMES_SHOWN = 5
 
 # (settings key, resource class, first header cell when the tab has a preamble)
 TABS = (
@@ -252,47 +257,70 @@ def format_results(results: list[TabResult]) -> list[str]:
     ]
 
 
-def admin_warning_lines(results: list[TabResult]) -> list[str]:
-    """Warnings for the admin, those meaning data was dropped first.
+@dataclass
+class RowLink:
+    row: int
+    url: str | None
 
-    Duplicate-row warnings drop nothing, so each tab's are collapsed into one
-    line; the full list goes to the log.
-    """
-    dropped = []
-    duplicate_lines = []
-    for r in results:
-        duplicates = []
-        for warning in r.warnings:
-            if warning.type == "duplicate_differs":
-                key = warning.message.split(" rows differ: ", 1)[1]
-                duplicates.append(key.split(" (kept row", 1)[0])
-            else:
-                dropped.append(f"{r.tab}: {warning.message}")
-        if duplicates:
-            names = ", ".join(duplicates[:MAX_DUPLICATE_NAMES_SHOWN])
-            if len(duplicates) > MAX_DUPLICATE_NAMES_SHOWN:
-                names += ", ..."
-            duplicate_lines.append(
-                f"{r.tab}: {len(duplicates)} duplicate rows differ from the "
-                f"first row, which was kept: {names}"
-            )
-    lines = dropped[:MAX_WARNINGS_SHOWN]
-    if len(dropped) > MAX_WARNINGS_SHOWN:
-        lines.append(
-            f"... and {len(dropped) - MAX_WARNINGS_SHOWN} more warnings (see the log)"
-        )
-    return lines + duplicate_lines
+
+@dataclass
+class WarningEntry:
+    message: str
+    rows: list[RowLink]
+
+
+@dataclass
+class WarningGroup:
+    type: str
+    label: str
+    entries: list[WarningEntry]
+
+
+@dataclass
+class TabSection:
+    tab: str
+    count: int
+    groups: list[WarningGroup]
+
+
+def _row_link(tab: str, row: int) -> RowLink:
+    try:
+        return RowLink(row, sheet_row_url(settings.SPREADSHEET_URLS[tab], row))
+    except (KeyError, AttributeError):
+        return RowLink(row, None)
+
+
+def run_sections(run: MetadataImportRun) -> list[TabSection]:
+    """The run's warnings by tab, then by type, with each row linked to its sheet row."""
+    sections = []
+    for tab, _resource, _header in TABS:
+        in_tab = [w for w in run.warnings if w["tab"] == tab]
+        groups = []
+        for warning_type, label in WARNING_TYPES.items():
+            entries = [
+                WarningEntry(w["message"], [_row_link(tab, r) for r in w["rows"]])
+                for w in in_tab
+                if w["type"] == warning_type
+            ]
+            if entries:
+                groups.append(WarningGroup(warning_type, label, entries))
+        if groups:
+            sections.append(TabSection(tab, len(in_tab), groups))
+    return sections
 
 
 def import_metadata_from_admin(admin_instance, request) -> HttpResponse:
-    try:
-        results = run_metadata_import()
-    except MetadataImportError as e:
-        admin_instance.message_user(request, str(e), level=messages.ERROR)
-        return redirect(".")
-
-    for line in format_results(results):
-        admin_instance.message_user(request, line, level=messages.INFO)
-    for line in admin_warning_lines(results):
-        admin_instance.message_user(request, line, level=messages.WARNING)
-    return redirect(".")
+    run = record_metadata_import(source="admin", user=request.user)
+    if run.status == MetadataImportRun.Status.SUCCEEDED:
+        admin_instance.message_user(
+            request,
+            f"Import succeeded with {run.warning_count} warnings.",
+            level=messages.INFO,
+        )
+    else:
+        admin_instance.message_user(
+            request, "Import failed; nothing was changed.", level=messages.ERROR
+        )
+    return redirect(
+        reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+    )

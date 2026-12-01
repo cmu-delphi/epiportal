@@ -1,0 +1,52 @@
+{% extends "admin/change_form.html" %}
+
+{% block content %}
+<div id="content-main">
+    <p>
+        <strong>{{ original }}</strong>
+        &middot; started {{ original.started_at }}
+        &middot; {% if original.triggered_by %}{{ original.triggered_by }}{% else %}command{% endif %}
+        &middot; {{ original.get_status_display }}
+    </p>
+
+    {% if original.status == "failed" %}
+        <pre>{{ original.error }}</pre>
+        <p>This import was rolled back; the warnings below are from tabs read before it failed.</p>
+    {% elif original.tabs %}
+        <table>
+            <thead>
+                <tr><th>Tab</th><th>New</th><th>Updated</th><th>Skipped</th><th>Deleted</th></tr>
+            </thead>
+            <tbody>
+                {% for t in original.tabs %}
+                <tr>
+                    <td>{{ t.tab }}</td><td>{{ t.new }}</td><td>{{ t.updated }}</td><td>{{ t.skipped }}</td><td>{{ t.deleted }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+
+    {% for section in sections %}
+        <details open>
+            <summary><strong>{{ section.tab }} &mdash; {{ section.count }} warning{{ section.count|pluralize }}</strong></summary>
+            {% for group in section.groups %}
+                <details open style="margin-left: 1.5em;">
+                    <summary>{{ group.label }} ({{ group.entries|length }})</summary>
+                    <ul>
+                        {% for entry in group.entries %}
+                            <li>
+                                {{ entry.message }}
+                                {% if entry.rows %}
+                                    (row{{ entry.rows|pluralize }}
+                                    {% for link in entry.rows %}{% if link.url %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.row }}</a>{% else %}{{ link.row }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %})
+                                {% endif %}
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </details>
+            {% endfor %}
+        </details>
+    {% endfor %}
+</div>
+{% endblock %}
