@@ -1,9 +1,11 @@
 import re
+from dataclasses import dataclass
 
 import tablib
 from django.db.models import Max
 from epiweeks import Week, Year
 
+from base.import_warnings import SHEET_ROW_COLUMN, rows_of, sheet_row
 from base.models import GeographicScope, Geography, Pathogen, SeverityPyramidRung
 from base.resources import get_geographic_mapping_by_name
 
@@ -50,17 +52,34 @@ def strip_column(dataset: tablib.Dataset, column: str) -> None:
     dataset.insert_col(index, values, header=column)
 
 
-def drop_duplicate_rows(dataset: tablib.Dataset, key_column: str) -> list[str]:
+@dataclass(frozen=True)
+class DuplicateRows:
+    key: str
+    kept_row: int | None
+    ignored_rows: tuple[int, ...]
+
+
+def drop_duplicate_rows(dataset: tablib.Dataset, key_column: str) -> list[DuplicateRows]:
     """
     Keep the first row per key and drop later ones in place.
 
-    Returns the keys whose duplicate rows differed from the first one.
+    Returns one entry per key whose later rows differed from the first one
+    (compared without the sheet row number), with the sheet rows involved.
     Rows with an empty key are left alone.
     """
+    headers = dataset.headers
+    key_index = headers.index(key_column)
+    row_index = headers.index(SHEET_ROW_COLUMN) if SHEET_ROW_COLUMN in headers else None
+
+    def content(row: tuple) -> tuple:
+        return tuple(v for i, v in enumerate(row) if i != row_index)
+
+    def number(row: tuple) -> int | None:
+        return None if row_index is None else sheet_row({SHEET_ROW_COLUMN: row[row_index]})
+
     first_rows: dict[str, tuple] = {}
-    differing: list[str] = []
+    differing: dict[str, list[int]] = {}
     keep: list[tuple] = []
-    key_index = dataset.headers.index(key_column)
     for row in dataset:
         row = tuple(row)
         key = row[key_index]
@@ -69,14 +88,16 @@ def drop_duplicate_rows(dataset: tablib.Dataset, key_column: str) -> list[str]:
         elif key not in first_rows:
             first_rows[key] = row
             keep.append(row)
-        elif row != first_rows[key] and key not in differing:
-            differing.append(key)
-    headers = dataset.headers
+        elif content(row) != content(first_rows[key]):
+            differing.setdefault(key, []).extend(rows_of(number(row)))
     dataset.wipe()
     dataset.headers = headers
     for row in keep:
         dataset.append(row)
-    return differing
+    return [
+        DuplicateRows(key, number(first_rows[key]), tuple(rows))
+        for key, rows in differing.items()
+    ]
 
 
 def pathogen_ids(value: str, used_in: str) -> str:

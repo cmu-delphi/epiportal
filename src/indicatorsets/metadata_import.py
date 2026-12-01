@@ -20,6 +20,7 @@ from django.http import HttpResponse
 from django.shortcuts import redirect
 from import_export.results import RowResult
 
+from base.import_warnings import SHEET_ROW_COLUMN
 from alternative_interface.resources import ExpressViewIndicatorResource
 from datasources.resources import SourceSubdivisionResource
 from indicators.resources import IndicatorResource
@@ -62,26 +63,33 @@ def fetch_csv(url: str) -> str:
 
 
 def load_dataset(csv_text: str, header_first_cell: str | None = None) -> tablib.Dataset:
-    """Parse CSV text, dropping any preamble before the header row.
+    """Parse CSV text into a dataset, dropping any preamble before the header row.
 
-    The preamble may hold multi-line quoted cells, so rows are found by
+    The last column, SHEET_ROW_COLUMN, holds each record's real sheet row. The
+    preamble may hold multi-line quoted cells, so records are counted by
     parsing rather than by counting lines.
     """
+    # Parse with csv, not tablib: the preamble's width differs from the
+    # table's, which tablib rejects.
+    records = list(csv.reader(StringIO(csv_text)))
+    header_index = 0
     if header_first_cell is not None:
-        # Parse with csv, not tablib: the preamble's width differs from the
-        # table's, which tablib rejects.
-        rows = list(csv.reader(StringIO(csv_text)))
-        for index, row in enumerate(rows):
-            if row and row[0] == header_first_cell:
+        for header_index, record in enumerate(records):
+            if record and record[0] == header_first_cell:
                 break
         else:
             raise MetadataImportError(
                 f"Header row starting with {header_first_cell!r} not found"
             )
-        out = StringIO()
-        csv.writer(out).writerows(rows[index:])
-        csv_text = out.getvalue()
-    return tablib.Dataset().load(csv_text, format="csv")
+    if header_index >= len(records):
+        return tablib.Dataset()
+    dataset = tablib.Dataset(headers=[*records[header_index], SHEET_ROW_COLUMN])
+    for position, record in enumerate(
+        records[header_index + 1 :], start=header_index + 2
+    ):
+        if record:
+            dataset.append([*record, position])
+    return dataset
 
 
 def run_metadata_import(

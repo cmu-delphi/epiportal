@@ -169,8 +169,8 @@ class IndicatorSetResource(CustomModelResource):
         super().before_import(dataset, **kwargs)
         strip_column(dataset, "indicator_set")
         self.warnings = [
-            f"Duplicate indicator set rows differ: {key}"
-            for key in drop_duplicate_rows(dataset, "indicator_set")
+            f"Duplicate indicator set rows differ: {d.key}"
+            for d in drop_duplicate_rows(dataset, "indicator_set")
         ]
 
     def before_import_row(self, row, **kwargs):

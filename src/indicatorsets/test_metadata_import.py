@@ -139,13 +139,25 @@ class MetadataImportTests(TestCase):
             "Menu Item",
         )
 
-        self.assertEqual(dataset.headers, ["Menu Item", "Indicator Set"])
-        self.assertEqual(dataset[0], ("COVID-19", "X"))
+        self.assertEqual(dataset.headers, ["Menu Item", "Indicator Set", "_sheet_row"])
+        self.assertEqual(dataset[0], ("COVID-19", "X", 3))
 
     def test_load_dataset_without_header_marker_keeps_all_rows(self):
         dataset = load_dataset("a,b\n1,2\n")
 
-        self.assertEqual(dataset.headers, ["a", "b"])
+        self.assertEqual(dataset.headers, ["a", "b", "_sheet_row"])
+
+    def test_load_dataset_numbers_rows_from_two(self):
+        ds = load_dataset("a,b\n1,2\n3,4\n")
+        self.assertEqual(ds["_sheet_row"], [2, 3])
+
+    def test_load_dataset_counts_preamble_with_multiline_cell(self):
+        ds = load_dataset(PREAMBLE + "Menu Item,x\nCOVID-19,1\n", "Menu Item")
+        self.assertEqual(ds["_sheet_row"], [3])
+
+    def test_load_dataset_counts_empty_rows(self):
+        ds = load_dataset("a,b\n1,2\n,\n3,4\n")
+        self.assertEqual(ds["_sheet_row"], [2, 3, 4])
 
     def test_dashboard_rows_missing_from_sheet_are_deleted(self):
         run_metadata_import(fake_fetch(sheet_csvs()))

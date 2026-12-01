@@ -3,6 +3,7 @@ from django.test import SimpleTestCase, TestCase
 
 from base.models import Geography, GeographicScope, Pathogen, SeverityPyramidRung
 from base.sheet_values import (
+    DuplicateRows,
     drop_duplicate_rows,
     geographic_scope_id,
     geography_ids,
@@ -76,12 +77,20 @@ class StripColumnTests(SimpleTestCase):
 
 
 class DropDuplicateRowsTests(SimpleTestCase):
-    def test_first_wins_and_reports_differing(self):
-        ds = tablib.Dataset(
-            ["a", "x"], ["a", "x"], ["b", "1"], ["b", "2"], headers=["k", "v"]
-        )
-        self.assertEqual(drop_duplicate_rows(ds, "k"), ["b"])
-        self.assertEqual([tuple(r) for r in ds], [("a", "x"), ("b", "1")])
+    def test_drop_duplicate_rows_reports_sheet_rows(self):
+        ds = tablib.Dataset(headers=["k", "v", "_sheet_row"])
+        ds.append(["a", "1", 2]); ds.append(["b", "1", 3]); ds.append(["a", "1", 4]); ds.append(["b", "2", 5])
+        self.assertEqual(drop_duplicate_rows(ds, "k"), [DuplicateRows("b", 3, (5,))])
+        self.assertEqual([row[0] for row in ds], ["a", "b"])
+
+    def test_identical_duplicates_not_reported(self):
+        ds = tablib.Dataset(headers=["k", "v", "_sheet_row"])
+        ds.append(["a", "1", 2]); ds.append(["a", "1", 9])
+        self.assertEqual(drop_duplicate_rows(ds, "k"), [])
+
+    def test_drop_duplicate_rows_without_sheet_rows(self):
+        ds = tablib.Dataset(headers=["k", "v"]); ds.append(["a", "1"]); ds.append(["a", "2"])
+        self.assertEqual(drop_duplicate_rows(ds, "k"), [DuplicateRows("a", None, ())])
 
     def test_empty_key_rows_left_alone(self):
         ds = tablib.Dataset(["", "x"], ["", "x"], headers=["k", "v"])
