@@ -1,6 +1,7 @@
 from import_export.fields import Field
 from import_export.results import RowResult
 from import_export.widgets import ForeignKeyWidget
+from base.import_warnings import ImportWarning, rows_of, sheet_row
 from base.resources import CustomModelResource
 from indicators.models import Indicator
 
@@ -55,13 +56,17 @@ class ExpressViewIndicatorResource(CustomModelResource):
         # Rows with an empty source are placeholders and stay quiet.
         if source_name and row["Indicator Name"] is None:
             self.warnings.append(
-                f"Skipped dashboard row {row.get('Menu Item')!r}: indicator "
-                f"{source_name}/{indicator_name} not found"
+                ImportWarning(
+                    "unknown_indicator",
+                    f"Skipped dashboard row {row.get('Menu Item')!r}: indicator "
+                    f"{source_name}/{indicator_name} not found",
+                    rows_of(sheet_row(row)),
+                )
             )
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.warnings: list[str] = []
+        self.warnings: list[ImportWarning] = []
 
     def before_import(self, dataset, **kwargs):
         super().before_import(dataset, **kwargs)
@@ -88,8 +93,12 @@ class ExpressViewIndicatorResource(CustomModelResource):
             if import_result.validation_error is not None:
                 errors.append(str(import_result.validation_error))
             self.warnings.append(
-                "Skipped dashboard row {!r}: {}".format(
-                    row.get("Menu Item"), "; ".join(errors)
+                ImportWarning(
+                    "row_error",
+                    "Skipped dashboard row {!r}: {}".format(
+                        row.get("Menu Item"), "; ".join(errors)
+                    ),
+                    rows_of(sheet_row(row)),
                 )
             )
             import_result.errors = []

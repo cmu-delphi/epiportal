@@ -1,0 +1,21 @@
+{% for section in sections_to_show %}
+    <details open>
+        <summary><strong>{{ section.tab }} &mdash; {{ section.count }} warning{{ section.count|pluralize }}</strong></summary>
+        {% for group in section.groups %}
+            <details open style="margin-left: 1.5em;">
+                <summary>{{ group.label }} ({{ group.entries|length }})</summary>
+                <ul>
+                    {% for entry in group.entries %}
+                        <li>
+                            {{ entry.message }}
+                            {% if entry.rows %}
+                                (row{{ entry.rows|pluralize }}
+                                {% for link in entry.rows %}{% if link.url %}<a href="{{ link.url }}" target="_blank" rel="noopener">{{ link.row }}</a>{% else %}{{ link.row }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %})
+                            {% endif %}
+                        </li>
+                    {% endfor %}
+                </ul>
+            </details>
+        {% endfor %}
+    </details>
+{% endfor %}

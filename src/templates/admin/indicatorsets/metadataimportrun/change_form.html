@@ -1,0 +1,36 @@
+{% extends "admin/change_form.html" %}
+
+{% block content %}
+<div id="content-main">
+    <p>
+        <strong>{{ original }}</strong>
+        &middot; started {{ original.started_at }}
+        &middot; {% if original.triggered_by %}{{ original.triggered_by }}{% else %}command{% endif %}
+        &middot; {{ original.get_status_display }}
+    </p>
+
+    {% if original.status == "failed" %}
+        <pre>{{ original.error }}</pre>
+        {% include "admin/indicatorsets/metadataimportrun/_sections.html" with sections_to_show=failure_sections %}
+        <p>This import was rolled back; the warnings below are from tabs read before it failed.</p>
+    {% elif tab_rows %}
+        <table>
+            <thead>
+                <tr><th>Tab</th><th>New</th><th>Updated</th><th>Skipped</th><th>Deleted</th><th>Warnings</th></tr>
+            </thead>
+            <tbody>
+                {% for t in tab_rows %}
+                <tr>
+                    <td>{{ t.tab }}</td><td>{{ t.new }}</td><td>{{ t.updated }}</td><td>{{ t.skipped }}</td><td>{{ t.deleted }}</td><td>{{ t.warnings }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% endif %}
+
+    {% include "admin/indicatorsets/metadataimportrun/_sections.html" with sections_to_show=sections %}
+    {% if has_delete_permission %}
+        <p><a class="deletelink" href="{% url 'admin:indicatorsets_metadataimportrun_delete' original.pk %}">Delete</a></p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -183,7 +183,9 @@ class IndicatorSetResourceTests(TestCase):
         self.assertEqual(
             list(indicator_set.pathogens.values_list("name", flat=True)), ["RSV"]
         )
-        self.assertIn("Hawaii RSV testing", " ".join(resource.warnings))
+        self.assertIn(
+            "Hawaii RSV testing", " ".join(w.message for w in resource.warnings)
+        )
 
     def test_identical_duplicates_do_not_warn(self):
         row = {"indicator_set": "Same", "pathogen": "RSV"}
@@ -233,13 +235,52 @@ class IndicatorSetResourceTests(TestCase):
 
         self.assertFalse(result.has_errors())
         self.assertFalse(IndicatorSet.objects.exists())
-        self.assertIn("Mystery set", " ".join(resource.warnings))
+        self.assertIn("Mystery set", " ".join(w.message for w in resource.warnings))
 
     def test_unknown_kind_warns_once(self):
         resource, _ = run_import(
             sets_dataset({"indicator_set": "Mystery set", "kind": "other"})
         )
         self.assertEqual(len(resource.warnings), 1)
+
+    def test_duplicate_warning_has_type_and_rows(self):
+        dataset = sets_dataset(
+            {"indicator_set": "Dup", "pathogen": "RSV"},
+            {"indicator_set": "Dup", "pathogen": "Flu"},
+        )
+        dataset.append_col([4, 6], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("duplicate_differs", (4, 6)))
+        self.assertIn("kept row 4", w.message)
+
+    def test_unknown_kind_warning_has_type_and_row(self):
+        dataset = sets_dataset(
+            {"indicator_set": "Fine"},
+            {"indicator_set": "Mystery set", "kind": "other"},
+        )
+        dataset.append_col([2, 3], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unknown_kind", (3,)))
+
+    def test_unrecognised_value_warning_has_type_and_row(self):
+        dataset = sets_dataset({"indicator_set": "Yes set", "show_in_epiportal": "Yes"})
+        dataset.append_col([9], header="_sheet_row")
+        resource, _ = run_import(dataset)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unrecognised_value", (9,)))
+
+    def test_warnings_without_sheet_row_column_have_no_rows(self):
+        resource, _ = run_import(
+            sets_dataset({"indicator_set": "Mystery set", "kind": "other"})
+        )
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("unknown_kind", ()))
 
     def test_importing_twice_keeps_every_set(self):
         dataset = sets_dataset(
@@ -278,8 +319,8 @@ class IndicatorSetResourceTests(TestCase):
 
         self.assertFalse(IndicatorSet.objects.exists())
         self.assertEqual(len(resource.warnings), 1)
-        self.assertIn("'Yes'", resource.warnings[0])
-        self.assertIn("Yes set", resource.warnings[0])
+        self.assertIn("'Yes'", resource.warnings[0].message)
+        self.assertIn("Yes set", resource.warnings[0].message)
 
     def test_false_show_in_epiportal_does_not_warn(self):
         resource, _ = run_import(
