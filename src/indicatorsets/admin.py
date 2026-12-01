@@ -12,7 +12,7 @@ from indicatorsets.models import (
     MetadataImportRun,
     OriginalDataProvider,
 )
-from indicatorsets.metadata_import import run_sections
+from indicatorsets.metadata_import import split_failure_sections, run_sections
 from indicatorsets.resources import (
     IndicatorSetResource,
     ColumnDescriptionResource,
@@ -229,5 +229,15 @@ class MetadataImportRunAdmin(admin.ModelAdmin):
         obj = self.get_object(request, object_id)
         extra_context = extra_context or {}
         if obj is not None:
-            extra_context["sections"] = run_sections(obj)
+            if obj.status == MetadataImportRun.Status.FAILED:
+                (
+                    extra_context["failure_sections"],
+                    extra_context["sections"],
+                ) = split_failure_sections(obj)
+            else:
+                extra_context["sections"] = run_sections(obj)
+            extra_context["tab_rows"] = [
+                {**t, "warnings": sum(w["tab"] == t["tab"] for w in obj.warnings)}
+                for t in obj.tabs
+            ]
         return super().change_view(request, object_id, form_url, extra_context)

@@ -105,7 +105,8 @@ def duplicate_warning(label: str, duplicate: DuplicateRows) -> ImportWarning:
     message = f"Duplicate {label} rows differ: {duplicate.key}"
     if duplicate.kept_row is not None:
         ignored = ", ".join(map(str, duplicate.ignored_rows))
-        message += f" (kept row {duplicate.kept_row}; ignored rows {ignored})"
+        noun = "row" if len(duplicate.ignored_rows) == 1 else "rows"
+        message += f" (kept row {duplicate.kept_row}; ignored {noun} {ignored})"
     return ImportWarning(
         "duplicate_differs",
         message,

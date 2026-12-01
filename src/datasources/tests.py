@@ -138,7 +138,7 @@ class SourceSubdivisionResourceTests(TestCase):
         [w] = resource.warnings
         self.assertEqual((w.type, w.rows), ("duplicate_differs", (2, 3)))
         self.assertIn("kept row 2", w.message)
-        self.assertIn("ignored rows 3", w.message)
+        self.assertIn("ignored row 3", w.message)
 
     def test_duplicate_warning_without_sheet_row_column_has_no_rows(self):
         resource = SourceSubdivisionResource()

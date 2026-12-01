@@ -55,7 +55,7 @@ def rows_of(*numbers: int | None) -> tuple[int, ...]:
 
 def sheet_row_url(export_url: str, row: int) -> str:
     """Link to a row of the tab that export_url downloads."""
-    spreadsheet_id = re.search(r"/d/([^/]+)/", export_url).group(1)
+    spreadsheet_id = re.search(r"/spreadsheets/d/([\w-]+)/(?:export|edit)", export_url).group(1)
     gid = parse_qs(urlparse(export_url).query)["gid"][0]
     return (
         f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"

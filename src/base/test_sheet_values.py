@@ -4,6 +4,7 @@ from django.test import SimpleTestCase, TestCase
 from base.models import Geography, GeographicScope, Pathogen, SeverityPyramidRung
 from base.sheet_values import (
     DuplicateRows,
+    duplicate_warning,
     drop_duplicate_rows,
     geographic_scope_id,
     geography_ids,
@@ -163,3 +164,13 @@ class GeographicScopeIdTests(TestCase):
         scope_id = geographic_scope_id(" US ", "indicators")
         self.assertEqual(GeographicScope.objects.get(pk=scope_id).name, "US")
         self.assertIsNone(geographic_scope_id("", "indicators"))
+
+
+class DuplicateWarningWordingTests(SimpleTestCase):
+    def test_single_ignored_row_is_singular(self):
+        w = duplicate_warning("source", DuplicateRows("k", 16, (17,)))
+        self.assertIn("kept row 16; ignored row 17)", w.message)
+
+    def test_several_ignored_rows_are_plural(self):
+        w = duplicate_warning("source", DuplicateRows("k", 16, (17, 18)))
+        self.assertIn("ignored rows 17, 18)", w.message)

@@ -10,7 +10,7 @@ import logging
 import traceback
 from dataclasses import dataclass, field
 from io import StringIO
-from typing import Callable
+from typing import Callable, Container
 
 import requests
 import tablib
@@ -103,7 +103,9 @@ def load_dataset(csv_text: str, header_first_cell: str | None = None) -> tablib.
         records[header_index + 1 :], start=header_index + 2
     ):
         if record:
-            dataset.append([*record, position])
+            # Like tablib's own CSV loader, pad rows shorter than the header.
+            padding = [""] * (len(dataset.headers) - 1 - len(record))
+            dataset.append([*record, *padding, position])
     return dataset
 
 
@@ -301,11 +303,20 @@ def _row_link(tab: str, row: int) -> RowLink:
         return RowLink(row, None)
 
 
-def run_sections(run: MetadataImportRun) -> list[TabSection]:
-    """The run's warnings by tab, then by type, with each row linked to its sheet row."""
+def run_sections(
+    run: MetadataImportRun, types: Container[str] | None = None
+) -> list[TabSection]:
+    """The run's warnings by tab, then by type, with each row linked to its sheet row.
+
+    types limits the result to those warning types (all when None).
+    """
     sections = []
     for tab, _resource, _header in TABS:
-        in_tab = [w for w in run.warnings if w["tab"] == tab]
+        in_tab = [
+            w
+            for w in run.warnings
+            if w["tab"] == tab and (types is None or w["type"] in types)
+        ]
         groups = []
         for warning_type, label in WARNING_TYPES.items():
             entries = [
@@ -320,12 +331,21 @@ def run_sections(run: MetadataImportRun) -> list[TabSection]:
     return sections
 
 
+def split_failure_sections(
+    run: MetadataImportRun,
+) -> tuple[list[TabSection], list[TabSection]]:
+    """A run's row_failed sections, then its remaining warning sections."""
+    others = [t for t in WARNING_TYPES if t != "row_failed"]
+    return run_sections(run, {"row_failed"}), run_sections(run, others)
+
+
 def import_metadata_from_admin(admin_instance, request) -> HttpResponse:
-    run = record_metadata_import(source="admin", user=request.user)
+    run = record_metadata_import(source=MetadataImportRun.Source.ADMIN, user=request.user)
     if run.status == MetadataImportRun.Status.SUCCEEDED:
+        count = run.warning_count
         admin_instance.message_user(
             request,
-            f"Import succeeded with {run.warning_count} warnings.",
+            f"Import succeeded with {count} warning{'' if count == 1 else 's'}.",
             level=messages.INFO,
         )
     else:

@@ -32,3 +32,10 @@ class ImportWarningTests(SimpleTestCase):
             url,
             "https://docs.google.com/spreadsheets/d/ABC123/edit#gid=968826094&range=A812",
         )
+
+    def test_sheet_row_url_rejects_published_url(self):
+        with self.assertRaises(AttributeError):
+            sheet_row_url(
+                "https://docs.google.com/spreadsheets/d/e/2PACX-abc/pub?output=csv&gid=1",
+                5,
+            )

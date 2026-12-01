@@ -11,7 +11,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
-from tablib import Dataset
+from tablib import Dataset, InvalidDimensions
 
 from alternative_interface.models import ExpressViewIndicator
 from alternative_interface.resources import ExpressViewIndicatorResource
@@ -30,6 +30,7 @@ from indicatorsets.metadata_import import (
     record_metadata_import,
     run_metadata_import,
     run_sections,
+    split_failure_sections,
 )
 from indicatorsets.metadata_import import (
     run_metadata_import as real_run_metadata_import,
@@ -162,6 +163,21 @@ class MetadataImportTests(TestCase):
     def test_load_dataset_counts_preamble_with_multiline_cell(self):
         ds = load_dataset(PREAMBLE + "Menu Item,x\nCOVID-19,1\n", "Menu Item")
         self.assertEqual(ds["_sheet_row"], [3])
+
+    def test_load_dataset_pads_short_rows_and_keeps_sheet_row(self):
+        ds = load_dataset("a,b,c\n1,2,3\n4\n5,6,7\n")
+        self.assertEqual(ds[1], ("4", "", "", 3))
+        self.assertEqual(ds["_sheet_row"], [2, 3, 4])
+
+    def test_load_dataset_long_row_still_raises(self):
+        with self.assertRaises(InvalidDimensions):
+            load_dataset("a,b\n1,2,3\n")
+
+    def test_long_row_aborts_import_as_unreadable_csv(self):
+        csvs = sheet_csvs(sources="source,name\nx,y,z\n")
+        with self.assertRaises(MetadataImportError) as caught:
+            run_metadata_import(fake_fetch(csvs))
+        self.assertIn("Could not read sources as CSV", str(caught.exception))
 
     def test_load_dataset_counts_empty_rows(self):
         ds = load_dataset("a,b\n1,2\n,\n3,4\n")
@@ -363,10 +379,26 @@ class ImportMetadataFromAdminTests(TestCase):
             reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk]),
         )
         self.assertEqual(run.triggered_by, request.user)
-        self.assertEqual(run.source, "admin")
+        self.assertEqual(run.source, MetadataImportRun.Source.ADMIN)
         self.assertEqual(
             [(m.level, m.message) for m in request._messages],
             [(messages.INFO, "Import succeeded with 0 warnings.")],
+        )
+
+    def test_admin_message_uses_singular_for_one_warning(self):
+        request = self.post()
+        model_admin = SourceSubdivisionAdmin(SourceSubdivision, admin.site)
+        one = ImportWarning("unknown_set", "u", (2,))
+
+        with patch(
+            "indicatorsets.metadata_import.run_metadata_import",
+            return_value=[TabResult("sources", warnings=[one])],
+        ):
+            import_metadata_from_admin(model_admin, request)
+
+        self.assertEqual(
+            [m.message for m in request._messages],
+            ["Import succeeded with 1 warning."],
         )
 
     def test_admin_button_failure_redirects_to_failed_run(self):
@@ -429,6 +461,24 @@ class RunSectionsTests(TestCase):
         self.assertEqual([(l.row, l.url) for l in links], [(4, None), (5, None)])
 
 
+class FailedRunSectionsTests(TestCase):
+    def test_split_sections_separates_row_failed(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            status="failed",
+            warnings=[
+                {"tab": "sources", "type": "unknown_set", "message": "w", "rows": [4]},
+                {"tab": "indicators", "type": "row_failed", "message": "f", "rows": [9]},
+            ],
+        )
+
+        failures, others = split_failure_sections(run)
+
+        self.assertEqual([s.tab for s in failures], ["indicators"])
+        self.assertEqual([g.type for g in failures[0].groups], ["row_failed"])
+        self.assertEqual([s.tab for s in others], ["sources"])
+
+
 class MetadataImportRunAdminTests(TestCase):
     def setUp(self):
         self.client.force_login(
@@ -477,6 +527,56 @@ class MetadataImportRunAdminTests(TestCase):
 
         self.assertContains(response, "boom happened")
         self.assertContains(response, "This import was rolled back")
+
+    def test_failed_run_page_orders_error_failures_note_warnings(self):
+        run = MetadataImportRun.objects.create(
+            source="admin",
+            status="failed",
+            error="boom happened",
+            warnings=[
+                {"tab": "sources", "type": "unknown_set", "message": "EARLIER_WARNING", "rows": [4]},
+                {"tab": "indicators", "type": "row_failed", "message": "FAILED_ROW", "rows": [9]},
+            ],
+        )
+
+        html = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        ).content.decode()
+
+        positions = [
+            html.index(x)
+            for x in ("boom happened", "FAILED_ROW", "This import was rolled back", "EARLIER_WARNING")
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_successful_run_page_shows_warning_count_per_tab(self):
+        run = MetadataImportRun.objects.create(
+            source="command",
+            tabs=[{"tab": "sources", "new": 1, "updated": 0, "skipped": 0, "deleted": 0}],
+            warnings=[
+                {"tab": "sources", "type": "unknown_set", "message": "a", "rows": []},
+                {"tab": "sources", "type": "unknown_kind", "message": "b", "rows": []},
+            ],
+        )
+
+        response = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        )
+
+        self.assertContains(response, "<th>Warnings</th>")
+        self.assertContains(response, "<td>2</td>", html=True)
+
+    def test_run_page_has_delete_link(self):
+        run = MetadataImportRun.objects.create(source="command")
+
+        response = self.client.get(
+            reverse("admin:indicatorsets_metadataimportrun_change", args=[run.pk])
+        )
+
+        self.assertContains(
+            response,
+            reverse("admin:indicatorsets_metadataimportrun_delete", args=[run.pk]),
+        )
 
     def test_run_cannot_be_added_or_edited(self):
         # The project's custom 403 handler renders with status 200, so check
