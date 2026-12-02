@@ -209,7 +209,7 @@ def generate_v5_epiweek_export_snippet(
     label = f"{v5_source} ({geo_type})"
     reference_times = f"{start_date}:{end_date}"
     signal_params = v5_request_params(
-        v5_source, [indicator["indicator"] for indicator in v5_indicators]
+        v5_source, [indicator["indicator"] for indicator in v5_indicators], geo_type
     )
     extra_keys = signal_params.get("extra_keys")
     check_params = {
@@ -413,7 +413,7 @@ def _split_epiweek_v5_fallback(
     signals = [indicator["indicator"] for indicator in indicators]
     params = {
         "source": v5_source,
-        **v5_request_params(v5_source, signals),
+        **v5_request_params(v5_source, signals, geo_type),
         "geo_type": geo_type,
         "geo_value": ",".join(geo_value for geo_value, _geo in pairs),
         "reference_times": f"{start_date}:{end_date}",
@@ -425,7 +425,11 @@ def _split_epiweek_v5_fallback(
     rows = get_epidata_rows(f"{settings.EPIDATA_V5_URL}viz/", params)
     missing = set(
         v5_values_missing_a_signal(
-            rows, signals, [v for v, _geo in pairs], v5_source=v5_source
+            rows,
+            signals,
+            [v for v, _geo in pairs],
+            v5_source=v5_source,
+            geo_type=geo_type,
         )
     )
     if missing:

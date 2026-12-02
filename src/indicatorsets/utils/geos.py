@@ -213,7 +213,9 @@ def _get_v5_signals_with_values(
     """
     params = {
         "source": v5_source,
-        **v5_request_params(v5_source, [indicator["indicator"] for indicator in indicators]),
+        **v5_request_params(
+            v5_source, [indicator["indicator"] for indicator in indicators], geo_type
+        ),
         "geo_type": geo_type,
         "geo_value": geo_value,
         "token": settings.EPIDATA_API_KEY,
@@ -234,7 +236,7 @@ def _get_v5_signals_with_values(
     return {
         indicator["indicator"]
         for indicator in indicators
-        if v5_indicator_key(v5_source, indicator["indicator"]) in with_values
+        if v5_indicator_key(v5_source, indicator["indicator"], geo_type) in with_values
     }
 
 

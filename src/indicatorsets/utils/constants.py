@@ -80,3 +80,13 @@ V5_SIGNAL_RENAMES = {
 # groups asked for are requested; a v4 signal with no age is the "all" group.
 # Without the filter, v5 answers ``num_ili`` with every age group at once.
 V5_AGE_GROUP_SOURCES = frozenset({"fluview_ilinet"})
+
+# Renames that hold at one v5 geo_type only, applied before
+# ``V5_SIGNAL_RENAMES``: (v5 source, geo_type) -> {v4 signal: (v5 signal,
+# age_group)}. v5 publishes no ``wili`` for state-level locations (states,
+# NYC, NY minus NYC): weighting by state population means nothing within one
+# state, and v4's state ``wili`` is identical to its ``ili`` (0 differences
+# over 842 weeks for PA, CA, jfk and ny_minus_jfk).
+V5_GEO_SIGNAL_RENAMES = {
+    ("fluview_ilinet", "state"): {"wili": ("ili", None)},
+}

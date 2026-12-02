@@ -225,19 +225,22 @@ def generate_v5_epiweek_snippets(
     r_code_blocks = []
     grouped_geos = source.group_geos_by_v5_type(geos)
     for v5_source, indicators in group_v5_indicators_by_source(v5_indicators).items():
-        request = v5_request_params(
-            v5_source, [indicator["indicator"] for indicator in indicators]
-        )
-        signals_list = ", ".join(f'"{signal}"' for signal in request["signal"].split(","))
-        # The age groups asked for, kept by filtering the returned dataframe,
-        # as the pophive snippet does: epidatpy has no extra-key argument.
-        age_groups = [
-            key.split(":", 1)[1]
-            for key in request.get("extra_keys", "").split(",")
-            if key
-        ]
-        age_groups_list = ", ".join(f'"{age}"' for age in age_groups)
         for geo_type, geo_values in grouped_geos.items():
+            # v5's names can depend on the geo_type (state wili is ili).
+            request = v5_request_params(
+                v5_source, [indicator["indicator"] for indicator in indicators], geo_type
+            )
+            signals_list = ", ".join(
+                f'"{signal}"' for signal in request["signal"].split(",")
+            )
+            # The age groups asked for, kept by filtering the returned dataframe,
+            # as the pophive snippet does: epidatpy has no extra-key argument.
+            age_groups = [
+                key.split(":", 1)[1]
+                for key in request.get("extra_keys", "").split(",")
+                if key
+            ]
+            age_groups_list = ", ".join(f'"{age}"' for age in age_groups)
             geo_values_str = ", ".join(f'"{geo_value}"' for geo_value in geo_values)
             fill = _fill_method_literal(fill_method)
             python_name = f"{v5_source}_{geo_type}_v5_df"

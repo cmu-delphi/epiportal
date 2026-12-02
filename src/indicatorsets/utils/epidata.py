@@ -10,6 +10,7 @@ from indicatorsets.utils.constants import (
     INVALID_API_KEY_MESSAGE,
     MIGRATED_DATASOURCES,
     V5_AGE_GROUP_SOURCES,
+    V5_GEO_SIGNAL_RENAMES,
     V5_ONLY_DATASOURCES,
     V5_ONLY_GEO_TYPES,
     V5_SIGNAL_RENAMES,
@@ -110,14 +111,18 @@ def get_v5_source(indicator):
     return v5_source if v5_signal in signals else None
 
 
-def v5_signal_for(v5_source, indicator_name):
-    """The ``(v5 signal, age_group or None)`` naming a v4 signal on v5."""
+def v5_signal_for(v5_source, indicator_name, geo_type=None):
+    """The ``(v5 signal, age_group or None)`` naming a v4 signal on v5, at
+    ``geo_type`` if given (see ``V5_GEO_SIGNAL_RENAMES``)."""
+    at_geo = V5_GEO_SIGNAL_RENAMES.get((v5_source, geo_type), {})
+    if indicator_name in at_geo:
+        return at_geo[indicator_name]
     return V5_SIGNAL_RENAMES.get(v5_source, {}).get(indicator_name, (indicator_name, None))
 
 
-def v5_request_params(v5_source, indicator_names):
+def v5_request_params(v5_source, indicator_names, geo_type=None):
     """The ``signal`` (and, where needed, ``extra_keys``) parameters asking
-    ``v5_source`` for the v4 signals ``indicator_names``.
+    ``v5_source`` for the v4 signals ``indicator_names`` at ``geo_type``.
 
     Signals are v5's names, each once, in the order first asked for. For a
     source in ``V5_AGE_GROUP_SOURCES``, ``extra_keys`` keeps only the age groups
@@ -127,7 +132,7 @@ def v5_request_params(v5_source, indicator_names):
     all-ages series of the age group's signal; those rows never answer for
     the age group, since ``v5_row_key`` tells the two apart.
     """
-    pairs = [v5_signal_for(v5_source, name) for name in indicator_names]
+    pairs = [v5_signal_for(v5_source, name, geo_type) for name in indicator_names]
     params = {"signal": ",".join(dict.fromkeys(signal for signal, _age in pairs))}
     if v5_source in V5_AGE_GROUP_SOURCES:
         age_groups = dict.fromkeys(age or "all" for _signal, age in pairs)
@@ -144,13 +149,14 @@ def _v5_series_key(v5_source, signal, age_group):
     return signal, age_group
 
 
-def v5_indicator_key(v5_source, indicator_name):
-    """The v5 series a v4 signal names, comparable with ``v5_row_key``.
+def v5_indicator_key(v5_source, indicator_name, geo_type=None):
+    """The v5 series a v4 signal names at ``geo_type``, comparable with
+    ``v5_row_key``.
 
     Requested names are only ever mapped forward, never read back from rows,
     so a name that is already v5's (``pct_positive``) matches its rows too.
     """
-    return _v5_series_key(v5_source, *v5_signal_for(v5_source, indicator_name))
+    return _v5_series_key(v5_source, *v5_signal_for(v5_source, indicator_name, geo_type))
 
 
 def v5_row_key(v5_source, row):
@@ -305,21 +311,22 @@ def group_geos_by_v5_type(geos, mapper):
         grouped.setdefault(geo_type, []).append(geo_value)
     return grouped
 
-def v5_values_missing_a_signal(rows, signals, geo_values, v5_source=None):
+def v5_values_missing_a_signal(rows, signals, geo_values, v5_source=None, geo_type=None):
     """The ``geo_values`` that lack a real value for at least one of ``signals``.
 
     For a probe batching several signals of one v5 source: a geo goes to the
     v4 fallback when any requested signal has no value there, since the v4
     epiweek endpoints return every signal for a geo anyway. The same null
     test as ``split_geos_by_v5_values``. Request order is kept. ``signals``
-    are v4 names, matched to rows through ``v5_source``'s renames.
+    are v4 names, matched to rows through ``v5_source``'s renames at
+    ``geo_type``.
     """
     with_values = {
         (str(row.get("geo_value")).lower(), v5_row_key(v5_source, row))
         for row in rows
         if row.get("value") not in (None, "")
     }
-    keys = [v5_indicator_key(v5_source, signal) for signal in signals]
+    keys = [v5_indicator_key(v5_source, signal, geo_type) for signal in signals]
     return [
         geo_value
         for geo_value in geo_values

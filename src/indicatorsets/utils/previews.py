@@ -277,7 +277,7 @@ def preview_v5_epiweek_data(
             for indicator in source_indicators:
                 params = {
                     "source": v5_source,
-                    **v5_request_params(v5_source, [indicator["indicator"]]),
+                    **v5_request_params(v5_source, [indicator["indicator"]], geo_type),
                     "geo_type": geo_type,
                     "geo_value": ",".join(geo_values),
                     "reference_times": f"{start_date}:{end_date}",
@@ -315,6 +315,7 @@ def preview_v5_epiweek_data(
                         [i["indicator"] for i, _r in responses],
                         geo_values,
                         v5_source=v5_source,
+                        geo_type=geo_type,
                     )
                 )
                 for data_source in sorted({i["data_source"] for i, _r in responses}):

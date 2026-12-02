@@ -361,3 +361,84 @@ class FluviewV5RenameQueryCodeTests(TestCase):
         python_code = "".join(python_blocks)
         self.assertIn('    signals=["pct_positive", "total_specimens"],\n', python_code)
         self.assertNotIn("age_group", python_code)
+
+
+# v5 has no state-level wili: weighting by state population means nothing
+# within one state, and v4's state wili is identical to its ili. So at a
+# state-level location, wili is asked of v5 as ili.
+
+
+@patch("indicatorsets.utils.epidata.get_v5_metadata", return_value=V5_METADATA)
+class FluviewStateWiliTests(TestCase):
+    def test_state_wili_is_asked_for_as_ili(self, _meta):
+        self.assertEqual(
+            v5_request_params("fluview_ilinet", ["wili"], geo_type="state"),
+            {"signal": "ili", "extra_keys": "age_group:all"},
+        )
+        self.assertEqual(
+            v5_request_params("fluview_ilinet", ["wili", "ili"], geo_type="state"),
+            {"signal": "ili", "extra_keys": "age_group:all"},
+        )
+
+    def test_wili_elsewhere_is_wili(self, _meta):
+        for geo_type in ("nation", "hhs", "census_division", None):
+            with self.subTest(geo_type=geo_type):
+                self.assertEqual(
+                    v5_request_params("fluview_ilinet", ["wili"], geo_type=geo_type)["signal"],
+                    "wili",
+                )
+
+    def test_state_ili_rows_answer_for_wili(self, _meta):
+        row = v5_row_key("fluview_ilinet", {"signal": "ili", "age_group": "all"})
+        self.assertEqual(v5_indicator_key("fluview_ilinet", "wili", geo_type="state"), row)
+        self.assertNotEqual(v5_indicator_key("fluview_ilinet", "wili", geo_type="hhs"), row)
+
+
+@override_settings(
+    EPIDATA_URL="https://v4.test/", EPIDATA_V5_URL="https://v5.test/", EPIDATA_API_KEY="key"
+)
+@patch("indicatorsets.utils.epidata.get_v5_metadata", return_value=V5_METADATA)
+class FluviewStateWiliRoutingTests(TestCase):
+    STATE_ILI = {"fluview_ilinet": [{"signal": "ili", "age_group": "all", "value": 1.5}]}
+
+    def setUp(self):
+        cache.clear()
+
+    def test_coverage_answers_state_wili_from_v5(self, _meta):
+        fake, calls = _v5_get(self.STATE_ILI)
+        with patch("indicatorsets.utils.geos.requests.get", side_effect=fake):
+            coverage = {e["indicator"]: e for e in get_fluview_geo_coverage("state:PA", [WILI])}
+        self.assertEqual((coverage["wili"]["covered"], coverage["wili"]["route"]), (True, "v5"))
+        [(url, params)] = calls
+        self.assertEqual((url, params["signal"]), ("https://v5.test/viz/", "ili"))
+
+    def test_state_wili_exports_from_v5(self, _meta):
+        fake, calls = _v5_get(self.STATE_ILI)
+        with patch("indicatorsets.utils.epidata.requests.get", side_effect=fake):
+            commands = generate_epiweek_export_url(
+                FLUVIEW, [{"id": "PA"}], "2023-10-01", "2023-10-31", None, "csv", [WILI]
+            )
+        [command] = commands
+        self.assertNotIn("wget", command)
+        self.assertIn("signal=ili&", command)
+        self.assertIn("geo_value=pa&", command)
+
+    def test_state_wili_previews_from_v5(self, _meta):
+        fake, calls = _v5_get(self.STATE_ILI)
+        with patch("indicatorsets.utils.previews.requests.get", side_effect=fake):
+            preview_epiweek_data(
+                FLUVIEW, [{"id": "PA"}], "2023-10-01", "2023-10-31", None, "json", [WILI]
+            )
+        self.assertEqual([(url, p["signal"]) for url, p in calls], [("https://v5.test/viz/", "ili")])
+
+    def test_query_code_asks_for_ili_at_states_and_wili_elsewhere(self, _meta):
+        python_blocks, _r = generate_query_code_epiweek(
+            FLUVIEW, [{"id": "nat"}, {"id": "PA"}], "2023-10-01", "2023-10-31", [WILI]
+        )
+        python_code = "".join(python_blocks)
+        nation, state = (
+            block for block in python_blocks if "_nation_" in block or "_state_" in block
+        )
+        self.assertIn('signals=["wili"]', nation)
+        self.assertIn('signals=["ili"]', state)
+        self.assertNotIn("pub_fluview", python_code)
