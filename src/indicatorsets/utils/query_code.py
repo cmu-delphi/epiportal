@@ -6,6 +6,7 @@ from indicatorsets.utils.constants import DEFAULT_FILL_METHOD
 from indicatorsets.utils.epidata import (
     group_v5_indicators_by_source,
     split_v4_v5_indicators,
+    v5_request_params,
 )
 from indicatorsets.utils.helpers import get_epiweek
 from indicatorsets.utils.locations import group_covidcast_geos
@@ -224,38 +225,56 @@ def generate_v5_epiweek_snippets(
     r_code_blocks = []
     grouped_geos = source.group_geos_by_v5_type(geos)
     for v5_source, indicators in group_v5_indicators_by_source(v5_indicators).items():
-        signals_list = ", ".join(
-            f'"{indicator["indicator"]}"' for indicator in indicators
+        request = v5_request_params(
+            v5_source, [indicator["indicator"] for indicator in indicators]
         )
+        signals_list = ", ".join(f'"{signal}"' for signal in request["signal"].split(","))
+        # The age groups asked for, kept by filtering the returned dataframe,
+        # as the pophive snippet does: epidatpy has no extra-key argument.
+        age_groups = [
+            key.split(":", 1)[1]
+            for key in request.get("extra_keys", "").split(",")
+            if key
+        ]
+        age_groups_list = ", ".join(f'"{age}"' for age in age_groups)
         for geo_type, geo_values in grouped_geos.items():
             geo_values_str = ", ".join(f'"{geo_value}"' for geo_value in geo_values)
             fill = _fill_method_literal(fill_method)
-            python_code_blocks.append(
-                _python_snapshot_call(
-                    f"{v5_source}_{geo_type}_v5_df",
-                    [
-                        ("source", f'"{v5_source}"'),
-                        ("signals", f"[{signals_list}]"),
-                        ("geo_type", f'"{geo_type}"'),
-                        ("geo_values", f"[{geo_values_str}]"),
-                        ("reference_time", f'EpiRange("{start_date}", "{end_date}")'),
-                        ("fill_method", fill),
-                    ],
-                )
+            python_name = f"{v5_source}_{geo_type}_v5_df"
+            python_block = _python_snapshot_call(
+                python_name,
+                [
+                    ("source", f'"{v5_source}"'),
+                    ("signals", f"[{signals_list}]"),
+                    ("geo_type", f'"{geo_type}"'),
+                    ("geo_values", f"[{geo_values_str}]"),
+                    ("reference_time", f'EpiRange("{start_date}", "{end_date}")'),
+                    ("fill_method", fill),
+                ],
             )
-            r_code_blocks.append(
-                _r_snapshot_call(
-                    f"epidata_{v5_source}_{geo_type}_v5",
-                    [
-                        ("source", f'"{v5_source}"'),
-                        ("signals", f"c({signals_list})"),
-                        ("geo_type", f'"{geo_type}"'),
-                        ("geo_values", f"c({geo_values_str})"),
-                        ("reference_time", f'epirange("{start_date}", "{end_date}")'),
-                        ("fill_method", fill),
-                    ],
-                )
+            r_name = f"epidata_{v5_source}_{geo_type}_v5"
+            r_block = _r_snapshot_call(
+                r_name,
+                [
+                    ("source", f'"{v5_source}"'),
+                    ("signals", f"c({signals_list})"),
+                    ("geo_type", f'"{geo_type}"'),
+                    ("geo_values", f"c({geo_values_str})"),
+                    ("reference_time", f'epirange("{start_date}", "{end_date}")'),
+                    ("fill_method", fill),
+                ],
             )
+            if age_groups:
+                python_block += (
+                    f'{python_name} = {python_name}['
+                    f'{python_name}["age_group"].isin([{age_groups_list}])]\n'
+                )
+                r_block += (
+                    f"{r_name} <- {r_name}["
+                    f"{r_name}$age_group %in% c({age_groups_list}), ]\n"
+                )
+            python_code_blocks.append(python_block)
+            r_code_blocks.append(r_block)
     return python_code_blocks, r_code_blocks
 
 

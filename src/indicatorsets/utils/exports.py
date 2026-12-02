@@ -1,6 +1,6 @@
 """Builders for the data-export commands shown to users, one per Epidata endpoint."""
 
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from delphi_utils import get_structured_logger
 from django.conf import settings
@@ -18,6 +18,7 @@ from indicatorsets.utils.epidata import (
     has_epidata_results,
     split_geos_by_v5_values,
     split_v4_v5_indicators,
+    v5_request_params,
     v5_values_missing_a_signal,
 )
 from indicatorsets.utils.helpers import get_epiweek
@@ -207,13 +208,19 @@ def generate_v5_epiweek_export_snippet(
     data_export_commands = []
     label = f"{v5_source} ({geo_type})"
     reference_times = f"{start_date}:{end_date}"
+    signal_params = v5_request_params(
+        v5_source, [indicator["indicator"] for indicator in v5_indicators]
+    )
+    extra_keys = signal_params.get("extra_keys")
     check_params = {
         "source": v5_source,
-        "signal": ",".join([indicator["indicator"] for indicator in v5_indicators]),
+        "signal": signal_params["signal"],
         "geo_type": geo_type,
         "geo_value": geo_values,
         "reference_times": reference_times,
     }
+    if extra_keys:
+        check_params["extra_keys"] = extra_keys
     if api_key:
         check_params["token"] = api_key
     if fill_method:
@@ -226,6 +233,9 @@ def generate_v5_epiweek_export_snippet(
         )
         return data_export_commands
     data_export_url = f"{settings.EPIDATA_V5_URL}viz/?source={check_params['source']}&signal={check_params['signal']}&geo_type={check_params['geo_type']}&geo_value={check_params['geo_value']}&reference_times={reference_times}&format={data_format}"
+    if extra_keys:
+        # Quoted: the "+" of age_group 65+ would otherwise reach v5 as a space.
+        data_export_url += f"&extra_keys={quote(extra_keys, safe=':,')}"
     if data_format == "csv":
         data_export_url += "&header=true"
     if api_key:
@@ -244,6 +254,8 @@ def generate_v5_epiweek_export_snippet(
         "header": "true" if data_format == "csv" else "false",
         "filename": filename,
     }
+    if extra_keys:
+        download_params["extra_keys"] = extra_keys
     if api_key:
         download_params["token"] = api_key
     if fill_method:
@@ -401,7 +413,7 @@ def _split_epiweek_v5_fallback(
     signals = [indicator["indicator"] for indicator in indicators]
     params = {
         "source": v5_source,
-        "signal": ",".join(signals),
+        **v5_request_params(v5_source, signals),
         "geo_type": geo_type,
         "geo_value": ",".join(geo_value for geo_value, _geo in pairs),
         "reference_times": f"{start_date}:{end_date}",
@@ -412,7 +424,9 @@ def _split_epiweek_v5_fallback(
         params["fill_method"] = fill_method
     rows = get_epidata_rows(f"{settings.EPIDATA_V5_URL}viz/", params)
     missing = set(
-        v5_values_missing_a_signal(rows, signals, [v for v, _geo in pairs])
+        v5_values_missing_a_signal(
+            rows, signals, [v for v, _geo in pairs], v5_source=v5_source
+        )
     )
     if missing:
         logger.warning(
