@@ -314,6 +314,8 @@ Each supported model's admin change list page provides three buttons for importi
 
 Clicking **"Import data from spreadsheet"** fetches the CSV directly from the linked Google Sheet and applies the changes immediately. This is the fastest method, but you will **not** see a diff/preview of what will change before it is applied.
 
+Each import is saved as a run and you are taken to its page, which lists every warning grouped by tab and type, with each row number linking to that row of the Google Sheet (a failed run shows its error and was rolled back). Past runs, including those from the management command, are under the **"Import history"** button next to the import button, and in the admin under "Metadata import runs".
+
 #### Option B: "Download source file" + "Import" (with diff preview)
 
 For more control, use a two-step process:

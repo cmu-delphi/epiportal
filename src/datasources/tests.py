@@ -108,7 +108,7 @@ class SourceSubdivisionResourceTests(TestCase):
             SourceSubdivision.objects.get(name="ght").display_name,
             "Google Health Trends",
         )
-        self.assertIn("ght", " ".join(resource.warnings))
+        self.assertIn("ght", " ".join(w.message for w in resource.warnings))
 
     def test_duplicate_source_with_trailing_space_first_row_wins(self):
         resource = SourceSubdivisionResource()
@@ -123,7 +123,35 @@ class SourceSubdivisionResourceTests(TestCase):
             list(SourceSubdivision.objects.values_list("name", "display_name")),
             [("ght", "Google Health Trends")],
         )
-        self.assertIn("ght", " ".join(resource.warnings))
+        self.assertIn("ght", " ".join(w.message for w in resource.warnings))
+
+    def test_duplicate_warning_has_type_and_rows(self):
+        resource = SourceSubdivisionResource()
+        dataset = sources_dataset(
+            {"source": "ght", "name": "Google Health Trends"},
+            {"source": "ght", "name": "Other"},
+        )
+        dataset.append_col([2, 3], header="_sheet_row")
+
+        resource.import_data(dataset, dry_run=False, raise_errors=True)
+
+        [w] = resource.warnings
+        self.assertEqual((w.type, w.rows), ("duplicate_differs", (2, 3)))
+        self.assertIn("kept row 2", w.message)
+        self.assertIn("ignored row 3", w.message)
+
+    def test_duplicate_warning_without_sheet_row_column_has_no_rows(self):
+        resource = SourceSubdivisionResource()
+        dataset = sources_dataset(
+            {"source": "ght", "name": "Google Health Trends"},
+            {"source": "ght", "name": "Other"},
+        )
+
+        resource.import_data(dataset, dry_run=False, raise_errors=True)
+
+        [w] = resource.warnings
+        self.assertEqual(w.rows, ())
+        self.assertNotIn("kept row", w.message)
 
     def test_warnings_default_to_empty_list(self):
         self.assertEqual(SourceSubdivisionResource().warnings, [])

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -285,3 +286,41 @@ class ColumnDescription(models.Model):
     def get_all_descriptions_as_dict(cls):
         descriptions = cls.objects.values("name", "description")
         return {desc["name"]: desc["description"] for desc in descriptions}
+
+
+class MetadataImportRun(models.Model):
+    class Status(models.TextChoices):
+        RUNNING = "running", "Running"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+
+    class Source(models.TextChoices):
+        ADMIN = "admin", "Admin"
+        COMMAND = "command", "Command"
+
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    source = models.CharField(max_length=16, choices=Source.choices)
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.RUNNING
+    )
+    error = models.TextField(blank=True)
+    tabs = models.JSONField(default=list)
+    warnings = models.JSONField(default=list)
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"Metadata import #{self.pk}"
+
+    @property
+    def warning_count(self) -> int:
+        return len(self.warnings)

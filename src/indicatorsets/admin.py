@@ -9,8 +9,10 @@ from indicatorsets.models import (
     ColumnDescription,
     FilterDescription,
     IndicatorSet,
+    MetadataImportRun,
     OriginalDataProvider,
 )
+from indicatorsets.metadata_import import split_failure_sections, run_sections
 from indicatorsets.resources import (
     IndicatorSetResource,
     ColumnDescriptionResource,
@@ -208,3 +210,34 @@ class OriginalDataProviderAdmin(admin.ModelAdmin):
     list_filter = ["group"]
     list_editable = ("display_order",)
     list_per_page = 50
+
+
+@admin.register(MetadataImportRun)
+class MetadataImportRunAdmin(admin.ModelAdmin):
+    """Read-only history of spreadsheet metadata imports."""
+
+    list_display = ("__str__", "started_at", "source", "triggered_by", "status", "warning_count")
+    list_filter = ("status", "source")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        obj = self.get_object(request, object_id)
+        extra_context = extra_context or {}
+        if obj is not None:
+            if obj.status == MetadataImportRun.Status.FAILED:
+                (
+                    extra_context["failure_sections"],
+                    extra_context["sections"],
+                ) = split_failure_sections(obj)
+            else:
+                extra_context["sections"] = run_sections(obj)
+            extra_context["tab_rows"] = [
+                {**t, "warnings": sum(w["tab"] == t["tab"] for w in obj.warnings)}
+                for t in obj.tabs
+            ]
+        return super().change_view(request, object_id, form_url, extra_context)
