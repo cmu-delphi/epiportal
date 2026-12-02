@@ -22,6 +22,7 @@ from indicatorsets.utils.epidata import (
     group_v5_indicators_by_source,
     split_geos_by_v5_values,
     split_v4_v5_indicators,
+    v5_request_params,
     v5_values_missing_a_signal,
 )
 from indicatorsets.utils.exceptions import InvalidApiKeyError
@@ -267,7 +268,7 @@ def preview_v5_epiweek_data(
     ``data_source``, for the caller to preview from v4.
     """
     preview_data = []
-    for _v5_source, source_indicators in group_v5_indicators_by_source(
+    for v5_source, source_indicators in group_v5_indicators_by_source(
         v5_indicators
     ).items():
         for geo_type, pairs in source.pair_geos_by_v5_type(geos).items():
@@ -275,8 +276,8 @@ def preview_v5_epiweek_data(
             responses = []
             for indicator in source_indicators:
                 params = {
-                    "source": get_v5_source(indicator),
-                    "signal": indicator["indicator"],
+                    "source": v5_source,
+                    **v5_request_params(v5_source, [indicator["indicator"]]),
                     "geo_type": geo_type,
                     "geo_value": ",".join(geo_values),
                     "reference_times": f"{start_date}:{end_date}",
@@ -310,7 +311,10 @@ def preview_v5_epiweek_data(
                 ]
                 missing = set(
                     v5_values_missing_a_signal(
-                        rows, [i["indicator"] for i, _r in responses], geo_values
+                        rows,
+                        [i["indicator"] for i, _r in responses],
+                        geo_values,
+                        v5_source=v5_source,
                     )
                 )
                 for data_source in sorted({i["data_source"] for i, _r in responses}):
