@@ -109,7 +109,7 @@ def _preview_covidcast_v4(
         "time_values": time_values,
         "signal": indicator["indicator"],
         "geo_type": geo_type,
-        "time_type": indicator["time_type"],
+        "time_type": indicator["time_type"].lower(),
         "data_source": indicator["data_source"],
         "geo_values": geo_values,
         "format": data_format,
