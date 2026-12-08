@@ -13,12 +13,12 @@ logger = get_structured_logger("alternative_interface.utils")
 
 def get_covidcast_data(indicator, start_date, end_date, geo, api_key):
     time_values = f"{start_date}--{end_date}"
-    if indicator["time_type"] == "week":
+    if indicator["time_type"].lower() == "week":
         start_day, end_day = get_epiweek(start_date, end_date)
         time_values = f"{start_day}-{end_day}"
     geo_type, geo_value = geo.split(":")
     params = {
-        "time_type": indicator["time_type"],
+        "time_type": indicator["time_type"].lower(),
         "time_values": time_values,
         "data_source": indicator["data_source"],
         "signal": indicator["name"],
@@ -50,7 +50,7 @@ def get_fluview_data(indicator, geo, start_date, end_date, api_key):
         # A place fluview has no region for (e.g. a county): nothing to ask.
         return []
     time_values = f"{start_date}--{end_date}"
-    if indicator["time_type"] == "week":
+    if indicator["time_type"].lower() == "week":
         start_day, end_day = get_epiweek(start_date, end_date)
         time_values = f"{start_day}-{end_day}"
     params = {
@@ -78,7 +78,7 @@ def get_fluview_data(indicator, geo, start_date, end_date, api_key):
                 "time_value": el["epiweek"],
                 "value": el[indicator["name"]],
                 "signal": indicator["name"],
-                "time_type": indicator["time_type"],
+                "time_type": indicator["time_type"].lower(),
             }
             for el in data["epidata"]
         ]

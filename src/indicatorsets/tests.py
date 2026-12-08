@@ -73,6 +73,7 @@ from indicatorsets.utils.geos import (
 from indicatorsets.utils.helpers import normalize_fill_method
 from indicatorsets.utils.caching import safe_cache_get, safe_cache_set
 from indicatorsets.utils.epidata import (
+    get_time_values,
     get_v5_metadata,
     get_v5_source,
     split_geos_by_v5_values,
@@ -87,6 +88,7 @@ from indicatorsets.utils.query_code import (
 from indicatorsets.management.commands.diff_v5_indicators import (
     DEFAULT_MARKDOWN_PATH,
 )
+from indicatorsets.utils.epivis import generate_covidcast_dataset_epivis
 from indicatorsets.utils.sources import EPIWEEK_SOURCES
 from indicatorsets.utils.v5_diff import (
     diff_catalogue,
@@ -2507,6 +2509,57 @@ class GenerateQueryCodeCovidcastTests(V5RoutingTestMixin, TestCase):
             "    time_values = epirange(20240101, 20240301)\n"
             ")\n",
         )
+
+    @patch("indicatorsets.utils.epidata.requests.get")
+    def test_capitalized_time_type_from_the_db_is_normalized(self, mock_get):
+        """The DB stores ``Week``/``Day``; the snippets must match lowercase."""
+        mock_get.side_effect = self._fake_get()
+        for stored, expected in (("week", "week"), ("Week", "week"), ("Day", "day")):
+            with self.subTest(stored=stored):
+                python_blocks, r_blocks = self._generate(self._indicators(stored))
+                lowercase_blocks = self._generate(self._indicators(expected))
+                self.assertEqual((python_blocks, r_blocks), lowercase_blocks)
+
+
+class CapitalizedTimeTypeTests(V5RoutingTestMixin, TestCase):
+    """Indicators carry ``time_type`` as stored in the DB, capitalized
+    (``Day``/``Week``). Every v4 request built from it must use the lowercase
+    form EpiVis and the date-range logic compare against."""
+
+    def _indicator(self, time_type):
+        return {
+            "_endpoint": "covidcast",
+            "data_source": "my-src",
+            "indicator": "sig_a",
+            "indicator_set_short_name": "My set",
+            "time_type": time_type,
+        }
+
+    @patch("indicatorsets.utils.epidata.requests.get")
+    def test_epivis_payload_sends_lowercase_time_type(self, mock_get):
+        # EpiVis picks its date range with ``time_type === 'day'``; "Day"
+        # made it ask for epiweeks and plot nothing.
+        mock_get.side_effect = self._fake_get()
+        geos = {"state": [{"id": "state:PA", "text": "Pennsylvania"}]}
+        for stored, expected in (("Day", "day"), ("Week", "week")):
+            with self.subTest(stored=stored):
+                datasets = generate_covidcast_dataset_epivis(
+                    self._indicator(stored), geos
+                )
+                self.assertEqual(datasets[0]["params"]["time_type"], expected)
+
+    def test_weekly_v4_time_values_are_epiweeks(self):
+        time_values, dates = get_time_values(
+            self._indicator("Week"), "2024-01-01", "2024-02-01", False
+        )
+        self.assertEqual(time_values, "202401-202405")
+        self.assertEqual(dates, ["202401", "202405"])
+
+    def test_daily_v4_time_values_are_dates(self):
+        time_values, _ = get_time_values(
+            self._indicator("Day"), "2024-01-01", "2024-02-01", False
+        )
+        self.assertEqual(time_values, "2024-01-01--2024-02-01")
 
 
 class GenerateQueryCodePophiveTests(TestCase):
@@ -6559,8 +6612,16 @@ class FluviewEpivisSkipsByMainIdTests(TestCase):
 class CoverageChecksTakeMainIdsTests(TestCase):
     FLUVIEW = {"_endpoint": "fluview", "data_source": "fluview", "indicator": "wili"}
 
+    # Routing reads the v5 metadata; supplied here so the test does not depend
+    # on an earlier test having left it in the cache.
+    @patch(
+        "indicatorsets.utils.epidata.get_v5_metadata",
+        return_value={"nssp": {"signals": ["smoothed_pct_ed_visits_rsv"]}},
+    )
     @patch("indicatorsets.utils.geos.requests.get")
-    def test_covidcast_check_answers_fluview_only_levels_without_epidata(self, mock_get):
+    def test_covidcast_check_answers_fluview_only_levels_without_epidata(
+        self, mock_get, _metadata
+    ):
         coverage = get_covidcast_geo_coverage("us-territory:pr", [NSSP_RSV])
         self.assertEqual(coverage[0]["covered"], False)
         self.assertIsNone(coverage[0]["route"])
