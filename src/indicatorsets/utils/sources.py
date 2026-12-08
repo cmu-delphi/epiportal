@@ -37,8 +37,8 @@ class EpiweekSource:
             being shared.
         falls_back_to_v4: Whether a location v5 has no values for, for some
             selected migrated signal, is served from v4 instead, as covidcast
-            does per geo. Only where v4 still has what v5 lacks (fluview: v5
-            has no state-level wILI).
+            does per geo. Only where v4 still has what v5 lacks (fluview: a
+            location whose v5 series is empty or null).
     """
 
     key: str

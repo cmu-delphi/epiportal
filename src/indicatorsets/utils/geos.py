@@ -18,6 +18,9 @@ from indicatorsets.utils.epidata import (
     get_v5_source,
     group_v5_indicators_by_source,
     is_covidcast_indicator,
+    v5_indicator_key,
+    v5_request_params,
+    v5_row_key,
 )
 from indicatorsets.utils.helpers import get_epiweek
 from indicatorsets.utils.sources import EPIWEEK_SOURCES
@@ -204,11 +207,15 @@ def _get_v5_signals_with_values(
     geo whenever rows exist, even when every value is null (nssp for Allegheny
     County). So this reads ``/viz/`` the way exports do, with the same
     ``fill_method``, since v5 may hold rows for one fill_method and not another.
-    ``extra_keys`` narrows the series the way exports do (``age_group:all``).
+    ``extra_keys`` narrows the series the way exports do (``age_group:all``);
+    without it, a source's own age filter applies (see ``v5_request_params``).
+    Signals are asked for and answered under their v4 names.
     """
     params = {
         "source": v5_source,
-        "signal": ",".join(indicator["indicator"] for indicator in indicators),
+        **v5_request_params(
+            v5_source, [indicator["indicator"] for indicator in indicators], geo_type
+        ),
         "geo_type": geo_type,
         "geo_value": geo_value,
         "token": settings.EPIDATA_API_KEY,
@@ -221,7 +228,16 @@ def _get_v5_signals_with_values(
     if reference_times:
         params["reference_times"] = reference_times
     rows = _fetch_rows(f"{settings.EPIDATA_V5_URL}viz/", params)
-    return None if rows is None else _signals_with_values(rows)
+    if rows is None:
+        return None
+    with_values = {
+        v5_row_key(v5_source, row) for row in rows if row.get("value") not in (None, "")
+    }
+    return {
+        indicator["indicator"]
+        for indicator in indicators
+        if v5_indicator_key(v5_source, indicator["indicator"], geo_type) in with_values
+    }
 
 
 def _get_v4_signals_with_values(

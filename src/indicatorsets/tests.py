@@ -3791,10 +3791,11 @@ class EpiweekQueryCodeTests(V5RoutingTestMixin, TestCase):
             ").df()\n",
             python_code,
         )
+        # v5 has no state-level wili; it is v4's state wili, so states ask for ili.
         self.assertIn(
             "fluview_ilinet_state_v5_df = epidata.epidata_snapshot(\n"
             '    source="fluview_ilinet",\n'
-            '    signals=["wili"],\n'
+            '    signals=["ili"],\n'
             '    geo_type="state",\n'
             '    geo_values=["pa"],\n'
             '    reference_time=EpiRange("2024-01-01", "2024-02-01"),\n'
@@ -6772,9 +6773,10 @@ class FluviewGeoCoverageTests(TestCase):
             self.assertNotIn("reference_times", params)
 
     def test_migrated_signal_without_v5_values_falls_back_to_v4(self, _meta):
-        # v5 has no wili for states; v4 does, and exports fall back to it.
+        # v5 lists the location but holds no value there; v4 does, and
+        # exports fall back to it.
         fake, calls = _fluview_get(
-            v5_rows={"fluview_ilinet": [{"signal": "ili", "value": 2.0}]},
+            v5_rows={"fluview_ilinet": [{"signal": "ili", "value": None}]},
             v4_rows={"fluview": [{"wili": 1.1, "ili": 2.0}]},
         )
         coverage = self._coverage("state:PA", [FLUVIEW_WILI, FLUVIEW_ILI], fake)
@@ -6882,8 +6884,11 @@ class FluviewV5FallbackTests(TestCase):
         {"id": "PA", "text": "Pennsylvania"},
         {"id": "jfk", "text": "New York City"},
     ]
-    # What v5 has today: wili and ili nationally, only ili for states and NYC.
+    # What v5 has today: wili and ili nationally, only ili for states and NYC
+    # (whose wili is asked of v5 as ili, since v4's state wili is its ili).
     V5_VALUES = {("us", "wili"), ("us", "ili"), ("pa", "ili"), ("nyc", "ili")}
+    # A v5 with nothing for states and NYC, to exercise the v4 fallback.
+    NATION_ONLY = {("us", "wili"), ("us", "ili")}
 
     def _fake(self, v5_values=V5_VALUES):
         calls = []
@@ -6921,8 +6926,8 @@ class FluviewV5FallbackTests(TestCase):
             )
         return commands, calls
 
-    def _preview(self, indicators, fill_method=""):
-        fake, calls = self._fake()
+    def _preview(self, indicators, fill_method="", v5_values=V5_VALUES):
+        fake, calls = self._fake(v5_values)
         with patch("indicatorsets.utils.epidata.requests.get", side_effect=fake):
             previews = preview_epiweek_data(
                 EPIWEEK_SOURCES["fluview"],
@@ -6941,8 +6946,17 @@ class FluviewV5FallbackTests(TestCase):
             p["regions"] for url, p in calls if url.rstrip("/") == f"https://v4.test/{endpoint}"
         ]
 
-    def test_export_moves_locations_v5_lacks_a_signal_for_to_v4(self, _meta):
+    def test_export_serves_state_wili_from_v5_ili(self, _meta):
         commands, _calls = self._export([FLUVIEW_WILI, FLUVIEW_ILI])
+        self.assertFalse(any("wget" in c for c in commands))
+        state = [c for c in commands if "geo_type=state&" in c]
+        self.assertEqual(len(state), 1)
+        self.assertIn("signal=ili&", state[0])
+
+    def test_export_moves_locations_v5_lacks_a_signal_for_to_v4(self, _meta):
+        commands, _calls = self._export(
+            [FLUVIEW_WILI, FLUVIEW_ILI], v5_values=self.NATION_ONLY
+        )
         curls = [c for c in commands if "curl -o" in c]
         wgets = [c for c in commands if "wget" in c]
         self.assertTrue(curls)
@@ -6977,7 +6991,9 @@ class FluviewV5FallbackTests(TestCase):
         self.assertIn("https://v4.test/fluview_clinical/?regions=PA,jfk&", wgets[0])
 
     def test_preview_moves_locations_v5_lacks_a_signal_for_to_v4(self, _meta):
-        previews, calls = self._preview([FLUVIEW_WILI, FLUVIEW_ILI])
+        previews, calls = self._preview(
+            [FLUVIEW_WILI, FLUVIEW_ILI], v5_values=self.NATION_ONLY
+        )
         self.assertEqual(self._v4_regions(calls), ["PA,jfk"])
         v5_previews = [p for p in previews if "geo_value" in p]
         self.assertTrue(v5_previews)
