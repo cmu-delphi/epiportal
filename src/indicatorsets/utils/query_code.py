@@ -387,7 +387,9 @@ def generate_query_code_pophive(
     if not pophive_indicators:
         return python_code_blocks, r_code_blocks
     signals_list = ", ".join(f'"{i["indicator"]}"' for i in pophive_indicators)
-    age_group = pophive_age_group[0]["id"]
+    age_group = "all"
+    if pophive_age_group:
+        age_group = pophive_age_group[0]["id"]
     fill = _fill_method_literal(fill_method)
     for geo in pophive_geos:
         name = f"pophive_{geo['geo_type']}_{geo['id']}"

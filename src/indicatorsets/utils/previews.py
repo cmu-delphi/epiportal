@@ -468,6 +468,7 @@ def preview_pophive_data(
     preview_data = []
     for indicator in indicators:
         if indicator["_endpoint"] == "pophive":
+            pophive_age_group_str = "all"
             if pophive_age_group:
                 pophive_age_group_str = pophive_age_group[0]['id']
             for geo in pophive_geos:
