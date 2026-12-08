@@ -232,7 +232,7 @@ def get_time_values(indicator, start_date, end_date, get_from_v5):
         dates = None
         time_values = f"{start_date}:{end_date}"
     else:
-        if indicator["time_type"] == "week":
+        if indicator["time_type"].lower() == "week":
             dates = get_epiweek(start_date, end_date)
             time_values = f"{dates[0]}-{dates[1]}"
         else:

@@ -336,7 +336,7 @@ def get_covidcast_geo_coverage(
             v4_unknown.add(key(indicator))
             continue
         v4_groups.setdefault(
-            (indicator["data_source"], indicator["time_type"]), []
+            (indicator["data_source"], indicator["time_type"].lower()), []
         ).append(indicator)
     for (data_source, time_type), group in v4_groups.items():
         geo_type, geo_value = api_geo(group[0], on_v5=False)

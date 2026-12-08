@@ -35,7 +35,7 @@ def generate_covidcast_dataset_epivis(indicator, covidcast_geos):
                             "_endpoint": "covidcast",
                             "data_source": indicator["data_source"],
                             "signal": indicator["indicator"],
-                            "time_type": indicator["time_type"],
+                            "time_type": indicator["time_type"].lower(),
                             "geo_type": geo_type,
                             "geo_value": geo_value,
                             "custom_title": generate_epivis_custom_title(

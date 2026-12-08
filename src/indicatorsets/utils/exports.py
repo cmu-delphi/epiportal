@@ -81,7 +81,7 @@ def _covidcast_v4_export_commands(
         "signal": indicator["indicator"],
         "geo_type": geo_type,
         "time_values": time_values,
-        "time_type": indicator["time_type"],
+        "time_type": indicator["time_type"].lower(),
         "data_source": indicator["data_source"],
         "geo_values": geo_values,
     }
