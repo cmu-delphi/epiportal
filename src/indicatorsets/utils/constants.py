@@ -41,9 +41,13 @@ V5_NATIVE_ENDPOINTS = ("nwss", "pophive")
 # keyed on signal/geo_type/geo_value/reference_time like a migrated covidcast
 # source, so they take the covidcast code paths, but never fall back to v4.
 # The portal name is both the indicators' data_source and their indicator
-# set's endpoint. Adding one here is all a new such source needs.
+# set's endpoint; a set whose endpoint the sheet leaves blank takes the
+# portal name (see ``get_related_indicators``). Adding one here is all a new
+# such source needs.
 V5_ONLY_DATASOURCES = {
     "sleepcycle": "sleepcycle",
+    "vha_respiratory_cases": "vha_respiratory_cases",
+    "vha_respiratory_vaccinations": "vha_respiratory_vaccinations",
 }
 
 # Endpoints served by the covidcast code paths and the main Location(s) list.
