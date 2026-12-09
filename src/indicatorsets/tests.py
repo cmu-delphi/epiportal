@@ -413,6 +413,23 @@ class GetRelatedIndicatorsTests(TestCase):
         result = get_related_indicators(Indicator.objects.all(), [self.indicator_set.id])
         self.assertIs(result[0]["restricted"], False)
 
+    def test_blank_endpoint_of_a_v5_only_source_is_its_name(self):
+        vha = SourceSubdivision.objects.create(name="vha_respiratory_cases")
+        vha_set = IndicatorSet.objects.create(name="VHA set", epidata_endpoint="")
+        Indicator.objects.create(name="covid_cases_cumulative", source=vha, indicator_set=vha_set)
+
+        result = get_related_indicators(Indicator.objects.all(), [vha_set.id])
+
+        self.assertEqual(result[0]["endpoint"], "vha_respiratory_cases")
+
+    def test_blank_endpoint_of_another_source_stays_blank(self):
+        blank_set = IndicatorSet.objects.create(name="Blank set", epidata_endpoint="")
+        Indicator.objects.create(name="sig_b", source=self.source, indicator_set=blank_set)
+
+        result = get_related_indicators(Indicator.objects.all(), [blank_set.id])
+
+        self.assertEqual(result[0]["endpoint"], "")
+
 
 class IndicatorSetFilterTests(TestCase):
     @classmethod
@@ -4907,14 +4924,26 @@ class FillMethodPageContextTests(TestCase):
         response = self.client.get(reverse("indicatorsets"))
         self.assertEqual(
             json.loads(response.context["v5_data_sources"]),
-            sorted({*MIGRATED_DATASOURCES, "sleepcycle"}),
+            sorted(
+                {
+                    *MIGRATED_DATASOURCES,
+                    "sleepcycle",
+                    "vha_respiratory_cases",
+                    "vha_respiratory_vaccinations",
+                }
+            ),
         )
 
     def test_page_exposes_the_covidcast_endpoints(self):
         response = self.client.get(reverse("indicatorsets"))
         self.assertEqual(
             json.loads(response.context["covidcast_endpoints"]),
-            ["covidcast", "sleepcycle"],
+            [
+                "covidcast",
+                "sleepcycle",
+                "vha_respiratory_cases",
+                "vha_respiratory_vaccinations",
+            ],
         )
 
     def test_page_exposes_the_v5_native_endpoints(self):
