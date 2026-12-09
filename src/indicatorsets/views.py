@@ -107,6 +107,11 @@ def get_related_indicators(queryset, indicator_set_ids: list):
     )
 
     for item in indicators_data:
+        # A v5-only source's endpoint is its own name; the metadata sheet may
+        # leave its (v4) endpoint blank, as it does for VHA.
+        endpoint = item["indicator_set__epidata_endpoint"] or (
+            item["source__name"] if item["source__name"] in V5_ONLY_DATASOURCES else ""
+        )
         related_indicators.append(
             {
                 "id": item["id"],
@@ -119,11 +124,7 @@ def get_related_indicators(queryset, indicator_set_ids: list):
                     if item["indicator_set__short_name"]
                     else ""
                 ),
-                "endpoint": (
-                    item["indicator_set__epidata_endpoint"]
-                    if item["indicator_set__epidata_endpoint"]
-                    else ""
-                ),
+                "endpoint": endpoint,
                 "source": item["source__name"] if item["source__name"] else "",
                 "time_type": item["time_type"] if item["time_type"] else "",
                 "description": item["description"] if item["description"] else "",
