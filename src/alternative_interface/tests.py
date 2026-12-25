@@ -564,3 +564,24 @@ class CovidcastFluviewLocationsMappingTests(TestCase):
                     )
                     get_fluview_data(indicator, geo, "2024-01-01", "2024-03-01", None)
                 self.assertEqual(mock_get.call_args.kwargs["params"]["regions"], region)
+
+
+class MalformedGeographyTests(TestCase):
+    def test_covidcast_geo_without_colon_makes_no_request(self):
+        from alternative_interface.utils.epidata import get_covidcast_data
+
+        indicator = {"name": "sig", "data_source": "src", "time_type": "day"}
+        with patch("alternative_interface.utils.epidata.requests.get") as mock_get:
+            rows = get_covidcast_data(indicator, "2024-01-01", "2024-03-01", "nocolon", None)
+        mock_get.assert_not_called()
+        self.assertEqual(rows, [])
+
+    def test_views_with_geo_without_colon_do_not_error(self):
+        express = _create_express_indicator()
+        params = {"pathogen": express.menu_item, "geography": "nocolon"}
+        with patch("alternative_interface.utils.epidata.requests.get") as mock_get:
+            page = self.client.get(reverse("alternative_interface"), params)
+            ajax = self.client.get(reverse("get_chart_data_ajax"), params)
+        mock_get.assert_not_called()
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(ajax.status_code, 200)
