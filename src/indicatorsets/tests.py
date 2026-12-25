@@ -3220,6 +3220,65 @@ class ExportViewWithoutCovidcastGeosTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
 
+class MalformedFormPayloadTests(TestCase):
+    """Regression tests: form views must answer a malformed body with a 400,
+    not crash with a 500 inside use_main_locations."""
+
+    VIEWS = ("preview_data", "epivis", "export", "create_query_code")
+
+    def _post(self, view, body):
+        return self.client.post(
+            reverse(view), data=body, content_type="application/json"
+        )
+
+    def test_api_style_covidcast_geos_are_rejected(self):
+        body = json.dumps(
+            {
+                "start_date": "2024-01-01",
+                "end_date": "2024-01-10",
+                "indicators": ["covidcast:hhs:confirmed_admissions_covid_1d:day"],
+                "covidCastGeographicValues": {
+                    "state": {"geoType": "state", "geoValue": ["PA"]}
+                },
+                "dataFormat": "json",
+            }
+        )
+        for view in self.VIEWS:
+            with self.subTest(view=view):
+                response = self._post(view, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("covidCastGeographicValues", response.json()["error"])
+
+    def test_string_indicators_are_rejected(self):
+        body = json.dumps(
+            {
+                "indicators": ["covidcast:hhs:confirmed_admissions_covid_1d:day"],
+                "covidCastGeographicValues": {"state": [{"id": "state:pa"}]},
+            }
+        )
+        for view in self.VIEWS:
+            with self.subTest(view=view):
+                response = self._post(view, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("indicators", response.json()["error"])
+
+    def test_non_object_and_invalid_json_bodies_are_rejected(self):
+        for body in ("[]", "not json"):
+            for view in self.VIEWS:
+                with self.subTest(view=view, body=body):
+                    self.assertEqual(self._post(view, body).status_code, 400)
+
+    def test_validate_form_payload_accepts_ui_shapes(self):
+        for geos in (None, [], {}, {"state": [{"id": "state:pa", "text": "PA"}]}):
+            with self.subTest(geos=geos):
+                self.assertIsNone(
+                    validate_form_payload(
+                        {"indicators": [{}], "covidCastGeographicValues": geos}
+                    )
+                )
+        self.assertIsNone(validate_form_payload({}))
+
+
 @override_settings(EPIVIS_URL="https://epivis.example.com/")
 class EpivisViewEndpointRoutingTests(TestCase):
     """End-to-end check that the epivis view routes each endpoint to the right
@@ -6008,6 +6067,7 @@ from indicatorsets.utils.locations import (  # noqa: E402
     to_nidss_flu_location,
     to_pophive_location,
     use_main_locations,
+    validate_form_payload,
 )
 
 
