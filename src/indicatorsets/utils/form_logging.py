@@ -9,6 +9,15 @@ form_data_logger = get_structured_logger("form_data_logger")
 form_stats_logger = get_structured_logger("form_stats_logger")
 
 
+def _epiweeks_or_empty(start_date, end_date):
+    if not (start_date and end_date):
+        return []
+    try:
+        return get_epiweek(start_date, end_date)
+    except (TypeError, ValueError):
+        return []
+
+
 def log_form_stats(request, data, form_mode):
     log_data = {
         "form_mode": form_mode,
@@ -22,11 +31,7 @@ def log_form_stats(request, data, form_mode):
         "num_of_nwss_geos": len(data.get("nwssGeographicValue", "")),
         "start_date": data.get("start_date"),
         "end_date": data.get("end_date"),
-        "epiweeks": (
-            get_epiweek(data.get("start_date"), data.get("end_date"))
-            if data.get("start_date") and data.get("end_date")
-            else []
-        ),
+        "epiweeks": _epiweeks_or_empty(data.get("start_date"), data.get("end_date")),
         "api_key_used": bool(data.get("api_key")),
         "api_key": data.get("api_key", "Not provided"),
         "user_ip": get_client_ip(request),

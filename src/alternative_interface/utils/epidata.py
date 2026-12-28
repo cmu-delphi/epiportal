@@ -6,17 +6,20 @@ from delphi_utils import get_structured_logger
 
 from indicatorsets.utils import get_epiweek
 from indicatorsets.utils.epidata import epidata_auth
-from indicatorsets.utils.locations import to_fluview_region
+from indicatorsets.utils.locations import _split_location, to_fluview_region
 
 logger = get_structured_logger("alternative_interface.utils")
 
 
 def get_covidcast_data(indicator, start_date, end_date, geo, api_key):
+    location = _split_location(geo)
+    if location is None:
+        return []
+    geo_type, geo_value = location
     time_values = f"{start_date}--{end_date}"
     if indicator["time_type"].lower() == "week":
         start_day, end_day = get_epiweek(start_date, end_date)
         time_values = f"{start_day}-{end_day}"
-    geo_type, geo_value = geo.split(":")
     params = {
         "time_type": indicator["time_type"].lower(),
         "time_values": time_values,

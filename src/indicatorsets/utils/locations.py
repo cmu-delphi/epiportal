@@ -368,3 +368,32 @@ def use_main_locations(data):
         "pophiveLocations": pophive_share,
         "nwssGeographicValue": nwss_share,
     }
+
+
+def validate_form_payload(data):
+    """Return why a submitted form payload can't be used, or ``None`` if it can.
+
+    ``use_main_locations`` and the views call ``.get`` on every indicator and
+    every picked location, so those must be dicts.
+    """
+    if not isinstance(data, dict):
+        return "Expected a JSON object"
+    covidcast_geos = data.get("covidCastGeographicValues")
+    if covidcast_geos not in (None, []):
+        if not isinstance(covidcast_geos, dict):
+            return "covidCastGeographicValues must be an object of lists"
+        for level, geos in covidcast_geos.items():
+            if not isinstance(geos, list) or not all(
+                isinstance(geo, dict) for geo in geos
+            ):
+                return (
+                    f"covidCastGeographicValues[{level!r}] must be a list of "
+                    "location objects"
+                )
+    indicators = data.get("indicators")
+    if indicators is not None and (
+        not isinstance(indicators, list)
+        or not all(isinstance(indicator, dict) for indicator in indicators)
+    ):
+        return "indicators must be a list of indicator objects"
+    return None

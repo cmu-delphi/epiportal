@@ -48,6 +48,7 @@ from indicatorsets.utils.locations import (
     POPHIVE_STATES_WITHOUT_DATA,
     nwss_counties,
     use_main_locations,
+    validate_form_payload,
 )
 from indicatorsets.utils.nwss import NWSS_SOURCES
 from indicatorsets.utils.sources import EPIWEEK_SOURCES
@@ -84,6 +85,50 @@ from indicatorsets.utils import (
 
 logger = get_structured_logger("indicatorsets.views")
 indicatorsets_logger = get_structured_logger("indicatorsets_logger")
+
+
+def _parse_indicators_request(request):
+    """Return ``(data, None)`` for a well-formed body, else ``(None, 400 response)``."""
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return None, JsonResponse({"error": "Invalid JSON body"}, status=400)
+    if not isinstance(data, dict):
+        return None, JsonResponse({"error": "Expected a JSON object"}, status=400)
+    indicators = data.get("indicators") or []
+    if not isinstance(indicators, list) or not all(
+        isinstance(indicator, dict)
+        and isinstance(indicator.get("data_source"), str)
+        and isinstance(indicator.get("indicator"), str)
+        for indicator in indicators
+    ):
+        logger.warning(
+            "Rejected malformed indicators",
+            path=request.path,
+            indicators=repr(indicators)[:1000],
+        )
+        return None, JsonResponse({"error": "Invalid indicators"}, status=400)
+    return data, None
+
+
+def _parse_form_payload(request):
+    """Return ``(data, None)`` for a usable form body, else ``(None, 400 response)``."""
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        data = None
+        error = "Invalid JSON body"
+    else:
+        error = validate_form_payload(data)
+    if error is None:
+        return data, None
+    logger.warning(
+        "Rejected malformed form payload",
+        path=request.path,
+        error=error,
+        body=request.body[:2000].decode("utf-8", "replace"),
+    )
+    return None, JsonResponse({"error": error}, status=400)
 
 
 HEADER_DESCRIPTION = "Discover, display and download real-time infectious disease indicators (time series) that track a variety of pathogens, diseases and syndromes in a variety of locations (primarily within the USA). Browse the list, or filter it first by locations and pathogens of interest, by surveillance categories, and more. Expand any row to expose and select from a set of related indicators, then hit 'Show Selected Indicators' at bottom to plot or export your selected indicators, or to generate code snippets to retrieve them from the Delphi Epidata API. Most indicators are served from the Delphi Epidata real-time repository, but some may be available only from third parties or may require prior approval."
@@ -157,9 +202,12 @@ class IndicatorSetListView(ListView):
     def get_url_params(self):
         url_params_dict = {
             "pathogens": (
-                [int(el) for el in self.request.GET.getlist("pathogens")]
-                if self.request.GET.get("pathogens")
-                else ""
+                [
+                    int(el)
+                    for el in self.request.GET.getlist("pathogens")
+                    if el.strip().isdigit()
+                ]
+                or ""
             ),
             "geographic_scope": (
                 [el for el in self.request.GET.getlist("geographic_scope")]
@@ -416,7 +464,9 @@ def get_nwss_plot_sewersheds(indicators, sewersheds, nwss_sources, fill_method):
 @require_POST
 def epivis(request):
     datasets = []
-    data = json.loads(request.body)
+    data, error_response = _parse_form_payload(request)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     indicators = data.get("indicators", [])
@@ -479,11 +529,22 @@ def epivis(request):
         return JsonResponse({"epivis_url": settings.EPIVIS_URL})
 
 
+def _bad_dates_response(data):
+    """A 400 response when the form's dates are malformed, else ``None``."""
+    try:
+        parse_date_window(data.get("start_date"), data.get("end_date"))
+    except InvalidDateWindowError as e:
+        return JsonResponse({"error": str(e)}, status=400)
+    return None
+
+
 @require_POST
 def generate_export_data_url(request):
     data_export_block = "To download data, please click on the link or copy/paste command(s) into your terminal: <br>{}"
     data_export_commands = []
-    data = json.loads(request.body)
+    data, error_response = _parse_form_payload(request)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     start_date = data.get("start_date", "")
@@ -570,7 +631,9 @@ def generate_export_data_url(request):
 
 @require_POST
 def preview_data(request):
-    data = json.loads(request.body)
+    data, error_response = _parse_form_payload(request)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "preview")
@@ -654,7 +717,12 @@ def preview_data(request):
 
 @require_POST
 def create_query_code(request):
-    data = json.loads(request.body)
+    data, error_response = _parse_form_payload(request)
+    if error_response is not None:
+        return error_response
+    data, error_response = _parse_indicators_request(request)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "code")
@@ -746,7 +814,9 @@ def create_query_code(request):
 @require_POST
 def get_available_geos(request):
     geo_values = []
-    data = json.loads(request.body)
+    data, error_response = _parse_indicators_request(request)
+    if error_response:
+        return error_response
     indicators = data.get("indicators", [])
     # Fluview takes its locations from this dropdown too. Read it from the
     # request now: ``data`` and ``indicators`` are reused below.
