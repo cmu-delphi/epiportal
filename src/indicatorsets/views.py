@@ -157,9 +157,12 @@ class IndicatorSetListView(ListView):
     def get_url_params(self):
         url_params_dict = {
             "pathogens": (
-                [int(el) for el in self.request.GET.getlist("pathogens")]
-                if self.request.GET.get("pathogens")
-                else ""
+                [
+                    int(el)
+                    for el in self.request.GET.getlist("pathogens")
+                    if el.strip().isdigit()
+                ]
+                or ""
             ),
             "geographic_scope": (
                 [el for el in self.request.GET.getlist("geographic_scope")]

@@ -298,6 +298,22 @@ class IndicatorSetListViewTests(TestCase):
         self.assertEqual(payload["recordsTotal"], 1)
         self.assertEqual(payload["data"][0]["original_data_provider"], "Acme Labs")
 
+    def test_invalid_pathogen_param_is_ignored(self):
+        pathogen = Pathogen.objects.create(name="Flu Pathogen")
+        response = self.client.get(
+            reverse("indicatorsets"), {"pathogens": ["83'", str(pathogen.id)]}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["url_params_dict"]["pathogens"], [pathogen.id]
+        )
+
+    def test_only_invalid_pathogen_params_render(self):
+        response = self.client.get(
+            reverse("indicatorsets"), {"format": "json", "pathogens": "83'"}
+        )
+        self.assertEqual(response.status_code, 200)
+
     def test_list_page_filters_by_odp_ids(self):
         provider = OriginalDataProvider.objects.create(name="Filtered provider")
         matched_set = IndicatorSet.objects.create(
