@@ -4662,6 +4662,35 @@ class ExportDataViewTests(TestCase):
         self.assertEqual(response.status_code, 401)
 
 
+class FormViewsRejectMalformedDatesTests(TestCase):
+    PAYLOAD = {
+        "start_date": "2023-01-01'",
+        "end_date": "2023-02-01",
+        "indicators": [],
+        "covidCastGeographicValues": {},
+        "dataFormat": "csv",
+    }
+
+    def test_malformed_start_date_is_a_400(self):
+        for view in ("export", "preview_data", "create_query_code"):
+            with self.subTest(view):
+                response = self.client.post(
+                    reverse(view),
+                    data=json.dumps(self.PAYLOAD),
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("YYYY-MM-DD", response.json()["error"])
+
+    def test_form_stats_skip_epiweeks_for_malformed_dates(self):
+        request = RequestFactory().post("/")
+        with patch("indicatorsets.utils.form_logging.form_stats_logger") as mock_logger:
+            log_form_stats(request, self.PAYLOAD, "export")
+        kwargs = mock_logger.info.call_args.kwargs
+        self.assertEqual(kwargs["epiweeks"], [])
+        self.assertEqual(kwargs["start_date"], "2023-01-01'")
+
+
 class FillMethodNormalizationTests(TestCase):
     """``fill_method`` is user-supplied and lands in URLs, so it is whitelisted."""
 

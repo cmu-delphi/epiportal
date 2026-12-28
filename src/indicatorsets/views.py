@@ -505,6 +505,15 @@ def epivis(request):
         return JsonResponse({"epivis_url": settings.EPIVIS_URL})
 
 
+def _bad_dates_response(data):
+    """A 400 response when the form's dates are malformed, else ``None``."""
+    try:
+        parse_date_window(data.get("start_date"), data.get("end_date"))
+    except InvalidDateWindowError as e:
+        return JsonResponse({"error": str(e)}, status=400)
+    return None
+
+
 @require_POST
 def generate_export_data_url(request):
     data_export_block = "To download data, please click on the link or copy/paste command(s) into your terminal: <br>{}"
