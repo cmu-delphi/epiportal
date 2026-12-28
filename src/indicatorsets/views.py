@@ -479,11 +479,32 @@ def epivis(request):
         return JsonResponse({"epivis_url": settings.EPIVIS_URL})
 
 
+def _bad_dates_response(data):
+    start, end = data.get("start_date"), data.get("end_date")
+    if any(value is not None and not isinstance(value, str) for value in (start, end)):
+        return JsonResponse({"error": "Dates must be YYYY-MM-DD"}, status=400)
+    try:
+        window = parse_date_window(start, end)
+    except InvalidDateWindowError:
+        return JsonResponse(
+            {"error": "Dates must be YYYY-MM-DD with start_date on or before end_date"},
+            status=400,
+        )
+    if (window and (start != window.start.isoformat() or end != window.end.isoformat())) or (
+        not window and (start or end)
+    ):
+        return JsonResponse({"error": "Dates must be YYYY-MM-DD"}, status=400)
+    return None
+
+
 @require_POST
 def generate_export_data_url(request):
     data_export_block = "To download data, please click on the link or copy/paste command(s) into your terminal: <br>{}"
     data_export_commands = []
     data = json.loads(request.body)
+    error_response = _bad_dates_response(data)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     start_date = data.get("start_date", "")
@@ -571,6 +592,9 @@ def generate_export_data_url(request):
 @require_POST
 def preview_data(request):
     data = json.loads(request.body)
+    error_response = _bad_dates_response(data)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "preview")
@@ -655,6 +679,9 @@ def preview_data(request):
 @require_POST
 def create_query_code(request):
     data = json.loads(request.body)
+    error_response = _bad_dates_response(data)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "code")

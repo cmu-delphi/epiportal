@@ -3199,6 +3199,44 @@ class LogFormDataTests(TestCase):
         )
 
 
+class FormViewsDateValidationTests(TestCase):
+    def test_invalid_dates_are_rejected_before_logging(self):
+        windows = [
+            ("2023-01-01'", "2023-02-01"),
+            ("2023-01-01", "2023-02-30"),
+            ("2023-02-01", "2023-01-01"),
+            ("2023-01-01", ""),
+            (" 2023-01-01", "2023-02-01"),
+            (" ", " "),
+            (123, "2023-02-01"),
+        ]
+        with patch("indicatorsets.views.log_form_stats") as log_stats, patch(
+            "indicatorsets.views.log_form_data"
+        ) as log_data:
+            for view in ("export", "preview_data", "create_query_code"):
+                for start, end in windows:
+                    with self.subTest(view=view, start=start, end=end):
+                        response = self.client.post(
+                            reverse(view),
+                            data=json.dumps({"start_date": start, "end_date": end}),
+                            content_type="application/json",
+                        )
+                        self.assertEqual(response.status_code, 400)
+                        self.assertIn("error", response.json())
+            log_stats.assert_not_called()
+            log_data.assert_not_called()
+
+    def test_valid_and_absent_dates_are_accepted(self):
+        for view in ("export", "preview_data", "create_query_code"):
+            for dates in ({}, {"start_date": "2023-01-01", "end_date": "2023-02-01"}):
+                with self.subTest(view=view, dates=dates):
+                    response = self.client.post(
+                        reverse(view), data=json.dumps(dates),
+                        content_type="application/json",
+                    )
+                    self.assertEqual(response.status_code, 200)
+
+
 class ExportViewWithoutCovidcastGeosTests(TestCase):
     """Regression test: the export endpoint must not 500 when the payload omits
     covidCastGeographicValues."""
