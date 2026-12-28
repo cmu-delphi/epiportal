@@ -143,6 +143,31 @@ class IndicatorsetsUtilsTests(TestCase):
         )
         self.assertEqual(title, "Set:sig : Pennsylvania (age_group:0-1)")
 
+    def test_generate_epivis_custom_title_without_set_short_name(self):
+        indicator = {"data_source": "jhu-csse", "indicator": "sig"}
+        title = generate_epivis_custom_title(indicator, "county:42003")
+        self.assertEqual(title, "jhu-csse:sig : county:42003")
+
+    def test_covidcast_epivis_dataset_without_geo_text(self):
+        indicator = {
+            "_endpoint": "covidcast",
+            "data_source": "jhu-csse",
+            "indicator": "confirmed_incidence_num",
+            "time_type": "day",
+            "unit": "count",
+        }
+        geos = {"covidcast": [{"geoType": "county", "id": "county:42003"}]}
+        with patch(
+            "indicatorsets.utils.epivis.get_v5_source", return_value=None
+        ):
+            datasets = generate_covidcast_dataset_epivis(indicator, geos)
+        self.assertEqual(len(datasets), 1)
+        params = datasets[0]["params"]
+        self.assertEqual((params["geo_type"], params["geo_value"]), ("county", "42003"))
+        self.assertEqual(
+            params["custom_title"], "jhu-csse:confirmed_incidence_num : county:42003"
+        )
+
     def test_generate_random_color_is_hex(self):
         color = generate_random_color()
         self.assertRegex(color, r"^#[0-9a-f]{6}$")

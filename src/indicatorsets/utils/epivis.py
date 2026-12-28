@@ -7,7 +7,10 @@ from indicatorsets.utils.locations import to_covidcast_geo
 
 
 def generate_epivis_custom_title(indicator, geo_value, extra_keys=None):
-    title = f"{indicator['indicator_set_short_name']}:{indicator['indicator']} : {geo_value}"
+    set_name = indicator.get("indicator_set_short_name") or indicator.get(
+        "data_source"
+    )
+    title = f"{set_name}:{indicator['indicator']} : {geo_value}"
     if extra_keys:
         title += f" ({extra_keys})"
     return title
@@ -39,7 +42,7 @@ def generate_covidcast_dataset_epivis(indicator, covidcast_geos):
                             "geo_type": geo_type,
                             "geo_value": geo_value,
                             "custom_title": generate_epivis_custom_title(
-                                indicator, geo["text"]
+                                indicator, geo.get("text") or geo["id"]
                             ),
                         },
                     }
@@ -66,7 +69,7 @@ def generate_fluview_dataset_epivis(indicator, fluview_geos):
                         ),
                         "regions": geo["id"],
                         "custom_title": generate_epivis_custom_title(
-                            indicator, geo["text"]
+                            indicator, geo.get("text") or geo["id"]
                         ),
                     },
                 }
@@ -104,7 +107,7 @@ def generate_epiweek_dataset_epivis(source, indicator, geos):
                     "_endpoint": indicator["_endpoint"],
                     source.geo_param: geo["id"],
                     "custom_title": generate_epivis_custom_title(
-                        indicator, geo["text"]
+                        indicator, geo.get("text") or geo["id"]
                     ),
                 },
             }
@@ -130,7 +133,7 @@ def generate_pophive_dataset_epivis(indicator, pophive_geos, pophive_age_group):
                     "geo_value": geo["id"],
                     "custom_title": generate_epivis_custom_title(
                         indicator,
-                        geo["text"],
+                        geo.get("text") or geo["id"],
                         f"age_group:{pophive_age_group_str}",
                     ),
                     "extra_keys": f"age_group:{pophive_age_group_str}",
