@@ -485,8 +485,11 @@ def _bad_dates_response(data):
         return JsonResponse({"error": "Dates must be YYYY-MM-DD"}, status=400)
     try:
         window = parse_date_window(start, end)
-    except InvalidDateWindowError as e:
-        return JsonResponse({"error": str(e)}, status=400)
+    except InvalidDateWindowError:
+        return JsonResponse(
+            {"error": "Dates must be YYYY-MM-DD with start_date on or before end_date"},
+            status=400,
+        )
     if (window and (start != window.start.isoformat() or end != window.end.isoformat())) or (
         not window and (start or end)
     ):
