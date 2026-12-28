@@ -143,6 +143,31 @@ class IndicatorsetsUtilsTests(TestCase):
         )
         self.assertEqual(title, "Set:sig : Pennsylvania (age_group:0-1)")
 
+    def test_generate_epivis_custom_title_without_set_short_name(self):
+        indicator = {"data_source": "jhu-csse", "indicator": "sig"}
+        title = generate_epivis_custom_title(indicator, "county:42003")
+        self.assertEqual(title, "jhu-csse:sig : county:42003")
+
+    def test_covidcast_epivis_dataset_without_geo_text(self):
+        indicator = {
+            "_endpoint": "covidcast",
+            "data_source": "jhu-csse",
+            "indicator": "confirmed_incidence_num",
+            "time_type": "day",
+            "unit": "count",
+        }
+        geos = {"covidcast": [{"geoType": "county", "id": "county:42003"}]}
+        with patch(
+            "indicatorsets.utils.epivis.get_v5_source", return_value=None
+        ):
+            datasets = generate_covidcast_dataset_epivis(indicator, geos)
+        self.assertEqual(len(datasets), 1)
+        params = datasets[0]["params"]
+        self.assertEqual((params["geo_type"], params["geo_value"]), ("county", "42003"))
+        self.assertEqual(
+            params["custom_title"], "jhu-csse:confirmed_incidence_num : county:42003"
+        )
+
     def test_generate_random_color_is_hex(self):
         color = generate_random_color()
         self.assertRegex(color, r"^#[0-9a-f]{6}$")
@@ -297,6 +322,22 @@ class IndicatorSetListViewTests(TestCase):
         self.assertIn("recordsTotal", payload)
         self.assertEqual(payload["recordsTotal"], 1)
         self.assertEqual(payload["data"][0]["original_data_provider"], "Acme Labs")
+
+    def test_invalid_pathogen_param_is_ignored(self):
+        pathogen = Pathogen.objects.create(name="Flu Pathogen")
+        response = self.client.get(
+            reverse("indicatorsets"), {"pathogens": ["83'", str(pathogen.id)]}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["url_params_dict"]["pathogens"], [pathogen.id]
+        )
+
+    def test_only_invalid_pathogen_params_render(self):
+        response = self.client.get(
+            reverse("indicatorsets"), {"format": "json", "pathogens": "83'"}
+        )
+        self.assertEqual(response.status_code, 200)
 
     def test_list_page_filters_by_odp_ids(self):
         provider = OriginalDataProvider.objects.create(name="Filtered provider")
@@ -3220,6 +3261,65 @@ class ExportViewWithoutCovidcastGeosTests(TestCase):
         self.assertEqual(response.status_code, 200)
 
 
+class MalformedFormPayloadTests(TestCase):
+    """Regression tests: form views must answer a malformed body with a 400,
+    not crash with a 500 inside use_main_locations."""
+
+    VIEWS = ("preview_data", "epivis", "export", "create_query_code")
+
+    def _post(self, view, body):
+        return self.client.post(
+            reverse(view), data=body, content_type="application/json"
+        )
+
+    def test_api_style_covidcast_geos_are_rejected(self):
+        body = json.dumps(
+            {
+                "start_date": "2024-01-01",
+                "end_date": "2024-01-10",
+                "indicators": ["covidcast:hhs:confirmed_admissions_covid_1d:day"],
+                "covidCastGeographicValues": {
+                    "state": {"geoType": "state", "geoValue": ["PA"]}
+                },
+                "dataFormat": "json",
+            }
+        )
+        for view in self.VIEWS:
+            with self.subTest(view=view):
+                response = self._post(view, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("covidCastGeographicValues", response.json()["error"])
+
+    def test_string_indicators_are_rejected(self):
+        body = json.dumps(
+            {
+                "indicators": ["covidcast:hhs:confirmed_admissions_covid_1d:day"],
+                "covidCastGeographicValues": {"state": [{"id": "state:pa"}]},
+            }
+        )
+        for view in self.VIEWS:
+            with self.subTest(view=view):
+                response = self._post(view, body)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("indicators", response.json()["error"])
+
+    def test_non_object_and_invalid_json_bodies_are_rejected(self):
+        for body in ("[]", "not json"):
+            for view in self.VIEWS:
+                with self.subTest(view=view, body=body):
+                    self.assertEqual(self._post(view, body).status_code, 400)
+
+    def test_validate_form_payload_accepts_ui_shapes(self):
+        for geos in (None, [], {}, {"state": [{"id": "state:pa", "text": "PA"}]}):
+            with self.subTest(geos=geos):
+                self.assertIsNone(
+                    validate_form_payload(
+                        {"indicators": [{}], "covidCastGeographicValues": geos}
+                    )
+                )
+        self.assertIsNone(validate_form_payload({}))
+
+
 @override_settings(EPIVIS_URL="https://epivis.example.com/")
 class EpivisViewEndpointRoutingTests(TestCase):
     """End-to-end check that the epivis view routes each endpoint to the right
@@ -4585,6 +4685,35 @@ class ExportDataViewTests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 401)
+
+
+class FormViewsRejectMalformedDatesTests(TestCase):
+    PAYLOAD = {
+        "start_date": "2023-01-01'",
+        "end_date": "2023-02-01",
+        "indicators": [],
+        "covidCastGeographicValues": {},
+        "dataFormat": "csv",
+    }
+
+    def test_malformed_start_date_is_a_400(self):
+        for view in ("export", "preview_data", "create_query_code"):
+            with self.subTest(view):
+                response = self.client.post(
+                    reverse(view),
+                    data=json.dumps(self.PAYLOAD),
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("YYYY-MM-DD", response.json()["error"])
+
+    def test_form_stats_skip_epiweeks_for_malformed_dates(self):
+        request = RequestFactory().post("/")
+        with patch("indicatorsets.utils.form_logging.form_stats_logger") as mock_logger:
+            log_form_stats(request, self.PAYLOAD, "export")
+        kwargs = mock_logger.info.call_args.kwargs
+        self.assertEqual(kwargs["epiweeks"], [])
+        self.assertEqual(kwargs["start_date"], "2023-01-01'")
 
 
 class FillMethodNormalizationTests(TestCase):
@@ -6008,6 +6137,7 @@ from indicatorsets.utils.locations import (  # noqa: E402
     to_nidss_flu_location,
     to_pophive_location,
     use_main_locations,
+    validate_form_payload,
 )
 
 
