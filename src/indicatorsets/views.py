@@ -87,6 +87,30 @@ logger = get_structured_logger("indicatorsets.views")
 indicatorsets_logger = get_structured_logger("indicatorsets_logger")
 
 
+def _parse_indicators_request(request):
+    """Return ``(data, None)`` for a well-formed body, else ``(None, 400 response)``."""
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return None, JsonResponse({"error": "Invalid JSON body"}, status=400)
+    if not isinstance(data, dict):
+        return None, JsonResponse({"error": "Expected a JSON object"}, status=400)
+    indicators = data.get("indicators") or []
+    if not isinstance(indicators, list) or not all(
+        isinstance(indicator, dict)
+        and isinstance(indicator.get("data_source"), str)
+        and isinstance(indicator.get("indicator"), str)
+        for indicator in indicators
+    ):
+        logger.warning(
+            "Rejected malformed indicators",
+            path=request.path,
+            indicators=repr(indicators)[:1000],
+        )
+        return None, JsonResponse({"error": "Invalid indicators"}, status=400)
+    return data, None
+
+
 def _parse_form_payload(request):
     """Return ``(data, None)`` for a usable form body, else ``(None, 400 response)``."""
     try:
@@ -696,6 +720,9 @@ def create_query_code(request):
     data, error_response = _parse_form_payload(request)
     if error_response is not None:
         return error_response
+    data, error_response = _parse_indicators_request(request)
+    if error_response is not None:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "code")
@@ -787,7 +814,9 @@ def create_query_code(request):
 @require_POST
 def get_available_geos(request):
     geo_values = []
-    data = json.loads(request.body)
+    data, error_response = _parse_indicators_request(request)
+    if error_response:
+        return error_response
     indicators = data.get("indicators", [])
     # Fluview takes its locations from this dropdown too. Read it from the
     # request now: ``data`` and ``indicators`` are reused below.

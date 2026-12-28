@@ -8336,3 +8336,54 @@ class CoverageDateWindowTests(TestCase):
     def test_v4_epiweeks_for_all_time_run_from_fluview_start_to_now(self):
         now = Week.fromdate(date.today())
         self.assertEqual(v4_epiweeks(None), f"199740-{now.year}{now.week:02d}")
+
+
+class IndicatorRequestValidationTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+
+    def _post(self, name, body):
+        return self.client.post(
+            reverse(name), data=body, content_type="application/json"
+        )
+
+    def _payload(self, indicator):
+        return json.dumps(
+            {
+                "start_date": "2024-01-01",
+                "end_date": "2024-01-07",
+                "covidCastGeographicValues": {},
+                "indicators": [
+                    {
+                        "_endpoint": "covidcast",
+                        "data_source": "jhu-csse",
+                        "indicator": indicator,
+                        "time_type": "day",
+                    }
+                ],
+            }
+        )
+
+    def test_malformed_requests_are_rejected(self):
+        for name in ("create_query_code", "get_available_geos"):
+            for body in (
+                self._payload(123),
+                self._payload(None),
+                json.dumps({"indicators": "confirmed_cumulative_num"}),
+                json.dumps({"indicators": [123]}),
+                json.dumps([]),
+                "not json",
+            ):
+                with self.subTest(view=name, body=body):
+                    self.assertEqual(self._post(name, body).status_code, 400)
+
+    @patch("indicatorsets.views.generate_query_code_covidcast")
+    def test_create_query_code_accepts_string_signals(self, mock_generate):
+        mock_generate.return_value = ([], [])
+        response = self._post(
+            "create_query_code", self._payload("confirmed_cumulative_num")
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            mock_generate.call_args.args[5], "confirmed_cumulative_num"
+        )
