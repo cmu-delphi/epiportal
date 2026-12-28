@@ -86,6 +86,30 @@ logger = get_structured_logger("indicatorsets.views")
 indicatorsets_logger = get_structured_logger("indicatorsets_logger")
 
 
+def _parse_indicators_request(request):
+    """Return ``(data, None)`` for a well-formed body, else ``(None, 400 response)``."""
+    try:
+        data = json.loads(request.body)
+    except ValueError:
+        return None, JsonResponse({"error": "Invalid JSON body"}, status=400)
+    if not isinstance(data, dict):
+        return None, JsonResponse({"error": "Expected a JSON object"}, status=400)
+    indicators = data.get("indicators") or []
+    if not isinstance(indicators, list) or not all(
+        isinstance(indicator, dict)
+        and isinstance(indicator.get("data_source"), str)
+        and isinstance(indicator.get("indicator"), str)
+        for indicator in indicators
+    ):
+        logger.warning(
+            "Rejected malformed indicators",
+            path=request.path,
+            indicators=repr(indicators)[:1000],
+        )
+        return None, JsonResponse({"error": "Invalid indicators"}, status=400)
+    return data, None
+
+
 HEADER_DESCRIPTION = "Discover, display and download real-time infectious disease indicators (time series) that track a variety of pathogens, diseases and syndromes in a variety of locations (primarily within the USA). Browse the list, or filter it first by locations and pathogens of interest, by surveillance categories, and more. Expand any row to expose and select from a set of related indicators, then hit 'Show Selected Indicators' at bottom to plot or export your selected indicators, or to generate code snippets to retrieve them from the Delphi Epidata API. Most indicators are served from the Delphi Epidata real-time repository, but some may be available only from third parties or may require prior approval."
 
 
@@ -654,7 +678,9 @@ def preview_data(request):
 
 @require_POST
 def create_query_code(request):
-    data = json.loads(request.body)
+    data, error_response = _parse_indicators_request(request)
+    if error_response:
+        return error_response
     # Fluview's locations come from the main Location(s) dropdown.
     data = use_main_locations(data)
     log_form_stats(request, data, "code")
@@ -746,7 +772,9 @@ def create_query_code(request):
 @require_POST
 def get_available_geos(request):
     geo_values = []
-    data = json.loads(request.body)
+    data, error_response = _parse_indicators_request(request)
+    if error_response:
+        return error_response
     indicators = data.get("indicators", [])
     # Fluview takes its locations from this dropdown too. Read it from the
     # request now: ``data`` and ``indicators`` are reused below.
